@@ -1,506 +1,682 @@
 import os
-import socket
-import random
-from flask import Flask, render_template_string, request
-from flask_socketio import SocketIO, emit, join_room
+from flask import Flask, render_template_string
+from flask_socketio import SocketIO, emit
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = 'minecraft_java_26_3_ultimate_pro'
-socketio = SocketIO(app, cors_allowed_origins="*", max_http_buffer_size=30 * 1024 * 1024)
+app.config['SECRET_KEY'] = 'minecraft_secret_key_26_3'
+socketio = SocketIO(app, cors_allowed_origins="*")
 
-# ==============================================================================
-# מנוע עולם מיינקראפט 2D מתקדם וענק (רוחב 250, גובה 45)
-# כולל הרים, מחילות עמוקות, לבה, מחנות, חיות ומפלצות
-# ==============================================================================
-WORLD_WIDTH = 250
-WORLD_HEIGHT = 45
+# In-memory multiplayer state
+players = {}
 
-def generate_pro_minecraft_world():
-    # מזהי בלוקים: 0=אוויר, 1=אדמה, 2=דשא, 3=אבן עמוקה, 4=עץ אלון, 5=עלים, 
-    # 6=זכוכית, 7=סולם, 8=מיטה, 9=נחושת, 10=לבני נתר, 11=פנס, 12=זהב, 13=לבה, 14=תיבה
-    w = [[0 for _ in range(WORLD_HEIGHT)] for _ in range(WORLD_WIDTH)]
-    
-    # יצירת פני הקרקע עם גבעות והרים ריאליסטיים
-    base_surf = 24
-    for x in range(WORLD_WIDTH):
-        if 45 < x < 85:
-            base_surf = 18  # הר גבוה
-        elif 130 < x < 170:
-            base_surf = 15  # הר עצום
-        elif 190 < x < 230:
-            base_surf = 28  # עמק נמוך
-        else:
-            base_surf = 24
-            
-        for y in range(WORLD_HEIGHT):
-            if y > base_surf + 10:
-                w[x][y] = 3  # אבן עמוקה (Deepslate)
-            elif y > base_surf:
-                w[x][y] = 1  # אדמה
-            elif y == base_surf:
-                w[x][y] = 2  # דשא
-                
-        # הוספת עצים אמיתיים עם עלים
-        if x % 14 == 0 and 6 < x < WORLD_WIDTH - 10 and base_surf < 30:
-            for ty in range(base_surf - 5, base_surf):
-                w[x][ty] = 4  # גזע עץ
-            for ox in range(-2, 3):
-                for oy in range(-7, -4):
-                    if 0 <= x + ox < WORLD_WIDTH:
-                        w[x + ox][base_surf + oy] = 5  # עלים
-
-    # מחילות תת-קרקעיות ולבה
-    for _ in range(15):
-        lx = random.randint(20, WORLD_WIDTH - 20)
-        ly = random.randint(35, WORLD_HEIGHT - 2)
-        for rx in range(lx, lx + 5):
-            for ry in range(ly, ly + 2):
-                w[rx][ry] = 13  # לבה
-
-    # בניית בית התחלתי מרשים במרכז (X=110)
-    hx = 110
-    hy = 23
-    for x in range(hx, hx + 12):
-        for y in range(hy - 6, hy + 1):
-            if x == hx or x == hx + 11 or y == hy - 6 or y == hy:
-                w[x][y] = 4  # קירות עץ
-            else:
-                w[x][y] = 0  # פנים הבית
-                
-    # חלונות, סולם ורהיטים בבית
-    w[hx + 2][hy - 3] = 6
-    w[hx + 2][hy - 2] = 6
-    w[hx + 9][hy - 4] = 7
-    w[hx + 9][hy - 3] = 7
-    w[hx + 9][hy - 2] = 7
-    w[hx + 6][hy - 1] = 8  # מיטה
-    w[hx + 1][hy - 1] = 11 # פנס
-
-    return w
-
-world_grid = generate_pro_minecraft_world()
-
-game_state = {
-    "players": {},
-    "mobs": [
-        {"id": 1, "type": "zombie", "x": 60, "y": 22, "hp": 20},
-        {"id": 2, "type": "skeleton", "x": 140, "y": 14, "hp": 15},
-        {"id": 3, "type": "creeper", "x": 95, "y": 23, "hp": 15},
-        {"id": 4, "type": "zombie", "x": 200, "y": 26, "hp": 20},
-        {"id": 5, "type": "pig", "x": 30, "y": 23, "hp": 10},
-        {"id": 6, "type": "cow", "x": 125, "y": 23, "hp": 15}
-    ]
-}
-
-@app.route('/')
-def index():
-    return render_template_string(HTML_TEMPLATE)
-
-@socketio.on('join_game')
-def handle_join(data):
-    sid = request.sid
-    name = data.get('name', 'Steve').strip()[:12] or 'Steve'
-    
-    used_slots = [p["slot"] for p in game_state["players"].values()]
-    slot = 1 if 1 not in used_slots else 2
-    spawn_x = 108 if slot == 1 else 115
-    
-    game_state["players"][sid] = {
-        "name": name,
-        "x": spawn_x,
-        "y": 20,
-        "hp": 20,
-        "hunger": 20,
-        "slot": slot,
-        "inventory": {1: 64, 4: 64, 5: 64, 6: 32, 7: 32, 8: 5, 9: 64, 10: 64, 11: 16}
-    }
-    
-    emit('init_world', {
-        "world": world_grid,
-        "players": game_state["players"],
-        "mobs": game_state["mobs"],
-        "my_sid": sid
-    })
-    socketio.emit('update_game', {"players": game_state["players"], "mobs": game_state["mobs"]})
-
-@socketio.on('player_move')
-def handle_move(data):
-    sid = request.sid
-    if sid in game_state["players"]:
-        p = game_state["players"][sid]
-        p["x"] = max(0, min(WORLD_WIDTH - 1, data.get("x", p["x"])))
-        p["y"] = max(0, min(WORLD_HEIGHT - 1, data.get("y", p["y"])))
-        socketio.emit('update_game', {"players": game_state["players"], "mobs": game_state["mobs"]}, include_self=False)
-
-@socketio.on('modify_block')
-def handle_modify(data):
-    sid = request.sid
-    if sid not in game_state["players"]:
-        return
-    x = data.get("x")
-    y = data.get("y")
-    action = data.get("action")
-    block_type = data.get("block_type", 4)
-    
-    if 0 <= x < WORLD_WIDTH and 0 <= y < WORLD_HEIGHT:
-        if action == 'break':
-            world_grid[x][y] = 0
-        elif action == 'place':
-            world_grid[x][y] = block_type
-            
-        socketio.emit('world_updated', {"world": world_grid})
-
-@socketio.on('disconnect')
-def handle_disconnect():
-    sid = request.sid
-    if sid in game_state["players"]:
-        del game_state["players"][sid]
-        socketio.emit('update_game', {"players": game_state["players"], "mobs": game_state["mobs"]})
-
-# ==============================================================================
-# קוד הלקוח המלא - ממשק משתמש מושקע, מסך פתיחה, מצלמת מעקב חלקה וגרפיקה נקייה
-# ==============================================================================
-HTML_TEMPLATE = """
+# HTML5 Client embedded in Python for seamless deployment
+HTML_CLIENT = """
 <!DOCTYPE html>
-<html lang="he" dir="rtl">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Minecraft 2D - Java 26.3 Master Edition</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <title>Minecraft Java 26.3 - Multiplayer Survival</title>
     <style>
         body {
-            margin: 0; background: #030712; color: white; font-family: 'Segoe UI', Tahoma, sans-serif;
-            display: flex; flex-direction: column; align-items: center; justify-content: center;
-            height: 100vh; overflow: hidden; user-select: none;
+            margin: 0;
+            overflow: hidden;
+            background: #111;
+            font-family: 'Minecraft', monospace, sans-serif;
+            user-select: none;
         }
-        #gameCanvas {
-            border: 5px solid #1e293b; border-radius: 14px; box-shadow: 0 25px 60px rgba(0,0,0,0.95);
-            background: linear-gradient(to bottom, #3b82f6, #93c5fd);
+        canvas {
+            display: block;
+            background: #7ec0ee;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 15px;
+            box-sizing: border-box;
         }
         .top-hud {
-            display: flex; gap: 40px; font-weight: 900; font-size: 1.15rem; margin-bottom: 10px;
-            background: rgba(15, 23, 42, 0.92); padding: 8px 30px; border-radius: 20px; border: 2px solid #334155;
-            box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+            display: flex;
+            justify-content: space-between;
+            color: #fff;
+            text-shadow: 2px 2px #000;
+            font-size: 18px;
+            font-weight: bold;
         }
-        .hud-item { display: flex; align-items: center; gap: 8px; }
-        .ui-container {
-            margin-top: 12px; display: flex; gap: 20px; align-items: center; background: rgba(15,23,42,0.95);
-            padding: 14px 35px; border-radius: 18px; border: 2px solid #475569; box-shadow: 0 15px 40px rgba(0,0,0,0.85);
+        .hotbar-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 10px;
+            pointer-events: auto;
         }
-        .hotbar { display: flex; gap: 8px; }
+        .hotbar {
+            display: flex;
+            background: rgba(0, 0, 0, 0.6);
+            border: 4px solid #373737;
+            padding: 4px;
+            border-radius: 4px;
+        }
         .slot {
-            width: 54px; height: 54px; background: #1e293b; border: 3px solid #64748b;
-            border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center;
-            cursor: pointer; font-weight: bold; font-size: 1.4rem; position: relative; transition: transform 0.1s;
+            width: 50px;
+            height: 50px;
+            border: 3px solid #373737;
+            background: rgba(139, 139, 139, 0.5);
+            margin: 0 2px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            cursor: pointer;
+            color: white;
+            font-size: 12px;
+            text-shadow: 1px 1px #000;
         }
-        .slot:hover { transform: scale(1.08); border-color: #94a3b8; }
-        .slot.selected { border-color: #fbbf24; transform: scale(1.14); background: #334155; box-shadow: 0 0 22px rgba(251,191,36,0.8); }
+        .slot.selected {
+            border-color: #fff;
+            background: rgba(255, 255, 255, 0.3);
+            transform: scale(1.05);
+        }
         .slot-count {
-            position: absolute; bottom: 3px; right: 6px; font-size: 0.72rem; color: #facc15; font-weight: 900;
-            text-shadow: 1px 1px 0 #000;
+            position: absolute;
+            bottom: 2px;
+            right: 4px;
+            font-size: 11px;
+            font-weight: bold;
         }
-        .action-btn {
-            background: linear-gradient(135deg, #f59e0b, #d97706); color: black; font-weight: 900;
-            border: none; padding: 14px 24px; border-radius: 10px; cursor: pointer; font-size: 1.05rem;
-            box-shadow: 0 5px 15px rgba(245,158,11,0.5); transition: transform 0.1s;
+        #login-modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            pointer-events: auto;
+            color: white;
         }
-        .action-btn:hover { transform: translateY(-2px); background: #fbbf24; }
-        .login-screen {
-            position: fixed; inset: 0; background: rgba(3,7,18,0.98); display: flex;
-            align-items: center; justify-content: center; z-index: 100;
+        #login-modal input {
+            padding: 12px;
+            font-size: 18px;
+            border: 3px solid #555;
+            background: #222;
+            color: white;
+            margin: 15px;
+            border-radius: 4px;
+            text-align: center;
+            outline: none;
         }
-        .login-box {
-            background: #1e293b; padding: 45px; border-radius: 22px; border: 3px solid #fbbf24;
-            text-align: center; width: 400px; box-shadow: 0 35px 80px rgba(0,0,0,0.95);
+        #login-modal button {
+            padding: 12px 30px;
+            font-size: 18px;
+            background: #3c8527;
+            color: white;
+            border: 3px solid #224814;
+            cursor: pointer;
+            font-weight: bold;
+            border-radius: 4px;
+            box-shadow: inset 0 2px 0 rgba(255,255,255,0.4);
         }
-        input { padding: 14px; width: 85%; border-radius: 10px; border: 2px solid #64748b; background: #0f172a; color: white; font-size: 1.2rem; margin: 20px 0; text-align: center; }
-        button.start-btn { background: linear-gradient(135deg, #10b981, #059669); color: white; font-weight: 900; border: none; padding: 15px 30px; border-radius: 10px; cursor: pointer; font-size: 1.2rem; width: 90%; }
-        
-        /* מודל שולחן יצירה משוכלל */
-        .crafting-modal {
-            position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: none;
-            align-items: center; justify-content: center; z-index: 200;
+        #login-modal button:hover {
+            background: #4caf50;
         }
-        .crafting-content {
-            background: #27272a; border: 4px solid #71717a; border-radius: 20px; padding: 40px; width: 480px; text-align: center;
-            box-shadow: 0 30px 70px rgba(0,0,0,0.95);
+        #crafting-modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 400px;
+            background: #c6c6c6;
+            border: 4px solid #373737;
+            padding: 20px;
+            display: none;
+            z-index: 50;
+            pointer-events: auto;
+            color: #333;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border-radius: 6px;
         }
-        .recipe-grid { display: flex; flex-direction: column; gap: 14px; margin-top: 20px; }
+        .crafting-header {
+            font-weight: bold;
+            font-size: 20px;
+            margin-bottom: 15px;
+            border-bottom: 2px solid #8b8b8b;
+            padding-bottom: 5px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .crafting-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+        }
+        .recipe-card {
+            background: #8b8b8b;
+            border: 3px solid #373737;
+            padding: 10px;
+            cursor: pointer;
+            text-align: center;
+            color: white;
+            font-weight: bold;
+            border-radius: 4px;
+        }
+        .recipe-card:hover {
+            background: #a0a0a0;
+            border-color: #fff;
+        }
     </style>
 </head>
 <body>
-
-<div id="loginScreen" class="login-screen">
-    <div class="login-box">
-        <h2 style="color: #fbbf24; margin-top:0;">⛏️ Minecraft 2D (Java 26.3)</h2>
-        <p style="color: #94a3b8;">הישרדות איתנה, עולם אינסופי, זומבים וקראפטינג אמיתי!</p>
-        <input type="text" id="playerName" placeholder="השם שלך..." maxlength="12" value="Steve">
+    <div id="login-modal">
+        <h1 style="font-size: 36px; text-shadow: 3px 3px #000;">MINECRAFT JAVA 26.3</h1>
+        <p>Enter your player name to join the world:</p>
+        <input type="text" id="player-name-input" placeholder="Steve" maxlength="15" value="Steve">
         <br>
-        <button class="start-btn" onclick="joinServer()">התחל במשחק! 🚀</button>
+        <button onclick="joinGame()">Play World</button>
     </div>
-</div>
 
-<div class="crafting-modal" id="craftModal" onclick="toggleCrafting(false)">
-    <div class="crafting-content" onclick="event.stopPropagation()">
-        <h2 style="color: #fbbf24; margin-top:0;">🛠️ שולחן עבודה (Crafting Table)</h2>
-        <p style="color: #cbd5e1;">בחר פריט ליצירה בגרסת Java 26.3:</p>
-        <div class="recipe-grid">
-            <button class="action-btn" onclick="craftItem(5, '4x לוחות עץ')">🪵 4x לוחות עץ (Oak Planks)</button>
-            <button class="action-btn" onclick="craftItem(6, '16x זכוכית')">🪟 16x זכוכית שקופה</button>
-            <button class="action-btn" onclick="craftItem(7, '4x סולם')">🪜 4x סולם טיפוס</button>
-            <button class="action-btn" onclick="craftItem(11, '4x פנס מואר')">🏮 4x פנס (Lantern)</button>
+    <div id="crafting-modal">
+        <div class="crafting-header">
+            <span>Crafting Table (26.3)</span>
+            <span style="cursor:pointer;" onclick="toggleCrafting(false)">[X]</span>
         </div>
-        <button style="margin-top:25px; background:#ef4444; color:white; border:none; padding:10px 22px; border-radius:8px; cursor:pointer; font-weight:bold;" onclick="toggleCrafting(false)">סגור</button>
+        <div class="crafting-grid">
+            <div class="recipe-card" onclick="craftItem('planks', 4, 'oak', 2)">Oak Planks (x4)<br><small>Cost: 2 Oak Wood</small></div>
+            <div class="recipe-card" onclick="craftItem('glass', 4, 'sand', 2)">Glass Panes (x4)<br><small>Cost: 2 Sand</small></div>
+            <div class="recipe-card" onclick="craftItem('ladder', 3, 'planks', 2)">Ladders (x3)<br><small>Cost: 2 Planks</small></div>
+            <div class="recipe-card" onclick="craftItem('lantern', 1, 'copper', 2)">Lantern (x1)<br><small>Cost: 2 Copper 26.3</small></div>
+        </div>
     </div>
-</div>
 
-<div class="top-hud">
-    <div class="hud-item" id="hpDisplay">❤️ חיים: 20/20</div>
-    <div class="hud-item" id="hungerDisplay">🍖 רעב: 20/20</div>
-    <div class="hud-item" id="coordsDisplay">📍 מיקום: X:0, Y:0</div>
-</div>
+    <canvas id="gameCanvas"></canvas>
 
-<canvas id="gameCanvas" width="950" height="560"></canvas>
-
-<div class="ui-container">
-    <div class="hotbar" id="hotbar">
-        <div class="slot selected" onclick="selectSlot(1, 4)" title="עץ אלון">🪵<span class="slot-count">64</span></div>
-        <div class="slot" onclick="selectSlot(2, 5)" title="לוחות עץ">📦<span class="slot-count">64</span></div>
-        <div class="slot" onclick="selectSlot(3, 1)" title="אדמה">🟫<span class="slot-count">64</span></div>
-        <div class="slot" onclick="selectSlot(4, 3)" title="אבן עמוקה">🪨<span class="slot-count">64</span></div>
-        <div class="slot" onclick="selectSlot(5, 6)" title="זכוכית">🪟<span class="slot-count">32</span></div>
-        <div class="slot" onclick="selectSlot(6, 7)" title="סולם">🪜<span class="slot-count">32</span></div>
-        <div class="slot" onclick="selectSlot(7, 8)" title="מיטה">🛏️<span class="slot-count">5</span></div>
-        <div class="slot" onclick="selectSlot(8, 9)" title="נחושת 26.3">🟧<span class="slot-count">64</span></div>
-        <div class="slot" onclick="selectSlot(9, 11)" title="פנס">🏮<span class="slot-count">16</span></div>
+    <div id="ui-overlay">
+        <div class="top-hud">
+            <div id="hud-stats">
+                ❤️ <span id="health-val">20</span> | 🍗 <span id="hunger-val">20</span> | 🧭 X: <span id="coord-x">0</span> Y: <span id="coord-y">0</span>
+            </div>
+            <div id="hud-server-info" style="font-size: 14px; background: rgba(0,0,0,0.5); padding: 4px 8px; border-radius: 4px;">
+                🟢 Connected (Java 26.3 LAN) | Press 'E' for Crafting
+            </div>
+        </div>
+        <div class="hotbar-container">
+            <div class="hotbar" id="hotbar"></div>
+        </div>
     </div>
-    <button class="action-btn" onclick="toggleCrafting(true)">🛠️ שולחן יצירה</button>
-</div>
 
-<script>
-    const socket = io();
-    const canvas = document.getElementById('gameCanvas');
-    const ctx = canvas.getContext('2d');
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const socket = io();
 
-    let world = [];
-    let players = {};
-    let mobs = [];
-    let mySid = null;
-    let selectedBlockType = 4;
-    const TILE_SIZE = 32;
-
-    const keys = { w: false, a: false, s: false, d: false };
-    let myX = 110, myY = 18;
-    let myVelY = 0;
-    let isGrounded = false;
-    let cameraX = 0;
-
-    function joinServer() {
-        const name = document.getElementById('playerName').value.trim() || 'Steve';
-        socket.emit('join_game', { name });
-        document.getElementById('loginScreen').style.display = 'none';
-    }
-
-    socket.on('init_world', (data) => {
-        world = data.world;
-        players = data.players;
-        mobs = data.mobs;
-        mySid = data.my_sid;
-        if (players[mySid]) {
-            myX = players[mySid].x;
-            myY = players[mySid].y;
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
         }
-        requestAnimationFrame(gameLoop);
-    });
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
 
-    socket.on('update_game', (data) => {
-        players = data.players;
-        mobs = data.mobs;
-    });
+        let myName = "";
+        let gameStarted = false;
+        let craftingOpen = false;
 
-    socket.on('world_updated', (data) => {
-        world = data.world;
-    });
+        // Block definitions (Java 26.3 aesthetics & colors)
+        const BLOCK_TYPES = {
+            0: { name: 'Air', solid: false, color: null },
+            1: { name: 'Grass', solid: true, color: '#567d46', topColor: '#5c9e31' },
+            2: { name: 'Dirt', solid: true, color: '#866043' },
+            3: { name: 'Stone', solid: true, color: '#737373' },
+            4: { name: 'Oak Wood', solid: true, color: '#6e5131', topColor: '#8a653f' },
+            5: { name: 'Oak Leaves', solid: true, color: '#3a5f27' },
+            6: { name: 'Planks', solid: true, color: '#bca16d' },
+            7: { name: 'Deepslate', solid: true, color: '#383838' },
+            8: { name: 'Glass', solid: true, color: 'rgba(200,230,255,0.4)' },
+            9: { name: 'Ladder', solid: false, color: '#8b5a2b', ladder: true },
+            10: { name: 'Bed', solid: true, color: '#cc2929' },
+            11: { name: 'Copper 26.3', solid: true, color: '#e07a5f' },
+            12: { name: 'Nether Bricks', solid: true, color: '#381d24' },
+            13: { name: 'Lantern', solid: false, color: '#f4d03f', light: true },
+            14: { name: 'Sand', solid: true, color: '#dbd3a4' }
+        };
 
-    function selectSlot(slotNum, blockId) {
-        document.querySelectorAll('.slot').forEach(s => s.classList.remove('selected'));
-        document.querySelectorAll('.slot')[slotNum - 1].classList.add('selected');
-        selectedBlockType = blockId;
-    }
+        // Hotbar Inventory (Slots 1-9)
+        const hotbarItems = [
+            { id: 1, count: 64 }, // Grass
+            { id: 2, count: 64 }, // Dirt
+            { id: 3, count: 64 }, // Stone
+            { id: 4, count: 32 }, // Oak Wood
+            { id: 6, count: 64 }, // Planks
+            { id: 7, count: 64 }, // Deepslate
+            { id: 8, count: 32 }, // Glass
+            { id: 9, count: 16 }, // Ladder
+            { id: 11, count: 32 } // Copper 26.3
+        ];
+        let selectedSlot = 0;
 
-    function toggleCrafting(show) {
-        document.getElementById('craftModal').style.display = show ? 'flex' : 'none';
-    }
-
-    function craftItem(blockId, name) {
-        alert("הכנת בהצלחה " + name + " דרך שולחן היצירה של Java 26.3!");
-        selectedBlockType = blockId;
-        toggleCrafting(false);
-    }
-
-    window.addEventListener('keydown', (e) => {
-        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') keys.a = true;
-        if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') keys.d = true;
-        if ((e.key === 'w' || e.key === 'W' || e.key === ' ' || e.key === 'ArrowUp') && (isGrounded || checkLadder(Math.floor(myX), Math.floor(myY)))) {
-            myVelY = -0.36;
-            isGrounded = false;
+        function renderHotbar() {
+            const hb = document.getElementById('hotbar');
+            hb.innerHTML = '';
+            hotbarItems.forEach((item, index) => {
+                const slotDiv = document.createElement('div');
+                slotDiv.className = 'slot ' + (selectedSlot === index ? 'selected' : '');
+                slotDiv.onclick = () => { selectedSlot = index; renderHotbar(); };
+                
+                const blockInfo = BLOCK_TYPES[item.id] || { name: '?' };
+                slotDiv.innerHTML = `
+                    <div class="slot-icon" style="width: 24px; height: 24px; background: ${blockInfo.color || '#fff'}; border: 2px solid rgba(0,0,0,0.3);"></div>
+                    <div class="slot-count">${item.count}</div>
+                `;
+                hb.appendChild(slotDiv);
+            });
         }
-    });
+        renderHotbar();
 
-    window.addEventListener('keyup', (e) => {
-        if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') keys.a = false;
-        if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') keys.d = false;
-    });
+        function joinGame() {
+            const input = document.getElementById('player-name-input').value.trim();
+            if (!input) return;
+            myName = input;
+            document.getElementById('login-modal').style.display = 'none';
+            gameStarted = true;
+            socket.emit('join', { name: myName });
+        }
 
-    function checkSolid(x, y) {
-        if (x < 0 || x >= 250 || y < 0 || y >= 45) return true;
-        const b = world[x][y];
-        return b > 0 && b !== 7 && b !== 8 && b !== 13;
-    }
+        function toggleCrafting(forceState) {
+            craftingOpen = forceState !== undefined ? forceState : !craftingOpen;
+            document.getElementById('crafting-modal').style.display = craftingOpen ? 'block' : 'none';
+        }
 
-    function checkLadder(x, y) {
-        if (x < 0 || x >= 250 || y < 0 || y >= 45) return false;
-        return world[x][y] === 7;
-    }
-
-    canvas.addEventListener('mousedown', (e) => {
-        const rect = canvas.getBoundingClientRect();
-        const mouseScreenX = e.clientX - rect.left;
-        const mouseScreenY = e.clientY - rect.top;
-        
-        const clickX = Math.floor((mouseScreenX + cameraX) / TILE_SIZE);
-        const clickY = Math.floor(mouseScreenY / TILE_SIZE);
-
-        if (players[mySid]) {
-            const p = players[mySid];
-            if (Math.abs(clickX - p.x) <= 6 && Math.abs(clickY - p.y) <= 6) {
-                if (e.button === 0) {
-                    socket.emit('modify_block', { x: clickX, y: clickY, action: 'break' });
-                } else if (e.button === 2) {
-                    socket.emit('modify_block', { x: clickX, y: clickY, action: 'place', block_type: selectedBlockType });
+        function craftItem(resultType, count, reqType, reqCount) {
+            let typeMap = { 'oak': 4, 'sand': 14, 'planks': 6, 'copper': 11 };
+            let rId = typeMap[reqType];
+            let slot = hotbarItems.find(i => i.id === rId);
+            if (slot && slot.count >= reqCount) {
+                slot.count -= reqCount;
+                let targetId = { 'planks': 6, 'glass': 8, 'ladder': 9, 'lantern': 13 }[resultType];
+                let targetSlot = hotbarItems.find(i => i.id === targetId);
+                if (targetSlot) {
+                    targetSlot.count += count;
+                } else {
+                    hotbarItems.push({ id: targetId, count: count });
                 }
-            }
-        }
-    });
-    canvas.addEventListener('contextmenu', e => e.preventDefault());
-
-    function updatePhysics() {
-        if (!players[mySid]) return;
-        
-        let moveSpeed = 0.15;
-        let onLadder = checkLadder(Math.floor(myX), Math.floor(myY));
-
-        if (keys.a) myX -= moveSpeed;
-        if (keys.d) myX += moveSpeed;
-
-        if (onLadder) {
-            myVelY = 0;
-            if (keys.w) myY -= 0.12;
-            if (keys.s) myY += 0.12;
-        } else {
-            myVelY += 0.016;
-            myY += myVelY;
-        }
-
-        let floorX = Math.floor(myX);
-        let feetY = Math.floor(myY + 1);
-        if (checkSolid(floorX, feetY)) {
-            myY = feetY - 1;
-            myVelY = 0;
-            isGrounded = true;
-        } else {
-            isGrounded = false;
-        }
-
-        // מצלמה עוקבת אחרי השחקן בעולם הענק
-        cameraX = (myX * TILE_SIZE) - (canvas.width / 2);
-
-        socket.emit('player_move', { x: myX, y: myY });
-        players[mySid].x = myX;
-        players[mySid].y = myY;
-
-        document.getElementById('coordsDisplay').innerText = `📍 מיקום: X:${Math.floor(myX)}, Y:${Math.floor(myY)}`;
-    }
-
-    function drawWorld() {
-        ctx.fillStyle = '#3b82f6';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        ctx.save();
-        ctx.translate(-cameraX, 0);
-
-        // ציור עולם הבלוקים ברזולוציה גבוהה
-        for (let x = 0; x < 250; x++) {
-            for (let y = 0; y < 45; y++) {
-                const b = world[x][y];
-                if (b === 0) continue;
-
-                let color = '#475569';
-                if (b === 1) color = '#854d0e';      // אדמה
-                else if (b === 2) color = '#22c55e';  // דשא
-                else if (b === 3) color = '#334155';  // אבן עמוקה
-                else if (b === 4) color = '#9a3412';  // עץ אלון
-                else if (b === 5) color = '#15803d';  // עלים
-                else if (b === 6) color = 'rgba(255,255,255,0.45)'; // זכוכית
-                else if (b === 7) color = '#78350f';  // סולם
-                else if (b === 8) color = '#dc2626';  // מיטה
-                else if (b === 9) color = '#ea580c';  // נחושת 26.3
-                else if (b === 10) color = '#7f1d1d'; // לבני נתר
-                else if (b === 11) color = '#fef08a'; // פנס
-                else if (b === 12) color = '#facc15'; // זהב
-                else if (b === 13) color = '#ef4444'; // לבה
-
-                ctx.fillStyle = color;
-                ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-                ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-                ctx.strokeRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                renderHotbar();
+                toggleCrafting(false);
+            } else {
+                alert("Not enough materials in hotbar!");
             }
         }
 
-        // ציור מפלצות וחיות
-        mobs.forEach(m => {
-            let mx = m.x * TILE_SIZE;
-            let my = m.y * TILE_SIZE;
-            ctx.fillStyle = m.type === 'zombie' ? '#15803d' : (m.type === 'skeleton' ? '#e2e8f0' : (m.type === 'creeper' ? '#22c55e' : '#f472b6'));
-            ctx.fillRect(mx + 4, my + 6, 24, 22);
-            ctx.fillStyle = 'black';
-            ctx.font = 'bold 10px sans-serif';
-            ctx.fillText(m.type.toUpperCase(), mx + 2, my - 4);
+        let world = [];
+        let worldWidth = 350;
+        let worldHeight = 100;
+        let tileSize = 20;
+        let players = {};
+        let mobs = [];
+
+        let player = {
+            x: 100 * tileSize,
+            y: 40 * tileSize,
+            vx: 0,
+            vy: 0,
+            width: 14,
+            height: 36,
+            onGround: false,
+            onLadder: false,
+            health: 20,
+            hunger: 20
+        };
+
+        const keys = {};
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+            if (e.key >= '1' && e.key <= '9') {
+                selectedSlot = parseInt(e.key) - 1;
+                renderHotbar();
+            }
+            if (e.key.toLowerCase() === 'e') {
+                toggleCrafting();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
         });
 
-        // ציור השחקנים (סטיב וחברים)
-        for (let sid in players) {
-            let p = players[sid];
-            let px = p.x * TILE_SIZE;
-            let py = p.y * TILE_SIZE;
+        window.addEventListener('mousedown', (e) => {
+            if (!gameStarted || craftingOpen) return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
 
-            ctx.fillStyle = p.slot === 1 ? '#2563eb' : '#dc2626';
-            ctx.fillRect(px + 6, py + 10, 20, 22);
-            ctx.fillStyle = 'fde047';
-            ctx.fillStyle = '#fde047';
-            ctx.fillRect(px + 6, py - 4, 20, 16);
-            ctx.fillStyle = 'black';
-            ctx.fillRect(px + 10, py + 2, 3, 3);
-            ctx.fillRect(px + 19, py + 2, 3, 3);
-            ctx.fillStyle = 'white';
-            ctx.font = 'bold 12px sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(p.name, px + 16, py - 10);
+            const camX = player.x - canvas.width / 2;
+            const camY = player.y - canvas.height / 2;
+
+            const worldMouseX = mouseX + camX;
+            const worldMouseY = mouseY + camY;
+
+            const tileX = Math.floor(worldMouseX / tileSize);
+            const tileY = Math.floor(worldMouseY / tileSize);
+
+            if (tileX >= 0 && tileX < worldWidth && tileY >= 0 && tileY < worldHeight) {
+                if (e.button === 0) {
+                    socket.emit('break_block', { x: tileX, y: tileY });
+                } else if (e.button === 2) {
+                    let activeItem = hotbarItems[selectedSlot];
+                    if (activeItem && activeItem.count > 0) {
+                        socket.emit('place_block', { x: tileX, y: tileY, type: activeItem.id });
+                        activeItem.count--;
+                        renderHotbar();
+                    }
+                }
+            }
+        });
+        window.addEventListener('contextmenu', e => e.preventDefault());
+
+        socket.on('init_world', (data) => {
+            world = data.world;
+            worldWidth = data.width;
+            worldHeight = data.height;
+            if (data.spawn_x) {
+                player.x = data.spawn_x * tileSize;
+                player.y = data.spawn_y * tileSize;
+            }
+        });
+
+        socket.on('world_update', (data) => {
+            world = data.world;
+        });
+
+        socket.on('state_update', (data) => {
+            players = data.players;
+            mobs = data.mobs || [];
+        });
+
+        function isSolid(tx, ty) {
+            if (tx < 0 || tx >= worldWidth || ty < 0 || ty >= worldHeight) return true;
+            let blockId = world[ty][tx];
+            return BLOCK_TYPES[blockId] && BLOCK_TYPES[blockId].solid;
         }
 
-        ctx.restore();
-    }
+        function isLadder(tx, ty) {
+            if (tx < 0 || tx >= worldWidth || ty < 0 || ty >= worldHeight) return false;
+            let blockId = world[ty][tx];
+            return blockId === 9;
+        }
 
-    function gameLoop() {
-        updatePhysics();
-        drawWorld();
-        requestAnimationFrame(gameLoop);
-    }
-</script>
+        function update() {
+            if (!gameStarted || world.length === 0) return;
+
+            let speed = 3.5;
+            player.vx = 0;
+            if (keys['a'] || keys['arrowleft']) player.vx = -speed;
+            if (keys['d'] || keys['arrowright']) player.vx = speed;
+
+            let currentTx = Math.floor((player.x + player.width/2) / tileSize);
+            let currentTy = Math.floor((player.y + player.height/2) / tileSize);
+            player.onLadder = isLadder(currentTx, currentTy) || isLadder(currentTx, Math.floor(player.y / tileSize));
+
+            if (player.onLadder) {
+                player.vy = 0;
+                if (keys['w'] || keys['arrowup']) player.vy = -3;
+                if (keys['s'] || keys['arrowdown']) player.vy = 3;
+            } else {
+                player.vy += 0.5;
+                if (player.vy > 12) player.vy = 12;
+
+                if ((keys['w'] || keys[' ']) && player.onGround) {
+                    player.vy = -10;
+                    player.onGround = false;
+                }
+            }
+
+            player.x += player.vx;
+            let leftTile = Math.floor(player.x / tileSize);
+            let rightTile = Math.floor((player.x + player.width) / tileSize);
+            let topTile = Math.floor(player.y / tileSize);
+            let bottomTile = Math.floor((player.y + player.height) / tileSize);
+
+            if (player.vx > 0) {
+                if (isSolid(rightTile, topTile) || isSolid(rightTile, bottomTile)) {
+                    player.x = rightTile * tileSize - player.width - 0.01;
+                }
+            } else if (player.vx < 0) {
+                if (isSolid(leftTile, topTile) || isSolid(leftTile, bottomTile)) {
+                    player.x = (leftTile + 1) * tileSize;
+                }
+            }
+
+            player.y += player.vy;
+            leftTile = Math.floor(player.x / tileSize);
+            rightTile = Math.floor((player.x + player.width) / tileSize);
+            topTile = Math.floor(player.y / tileSize);
+            bottomTile = Math.floor((player.y + player.height) / tileSize);
+
+            player.onGround = false;
+            if (player.vy > 0) {
+                if (isSolid(leftTile, bottomTile) || isSolid(rightTile, bottomTile)) {
+                    player.y = bottomTile * tileSize - player.height - 0.01;
+                    player.vy = 0;
+                    player.onGround = true;
+                }
+            } else if (player.vy < 0) {
+                if (isSolid(leftTile, topTile) || isSolid(rightTile, topTile)) {
+                    player.y = (topTile + 1) * tileSize;
+                    player.vy = 0;
+                }
+            }
+
+            if (player.x < 0) player.x = 0;
+            if (player.x > worldWidth * tileSize - player.width) player.x = worldWidth * tileSize - player.width;
+            if (player.y > worldHeight * tileSize) player.y = 10 * tileSize;
+
+            document.getElementById('coord-x').innerText = Math.floor(player.x / tileSize);
+            document.getElementById('coord-y').innerText = Math.floor(worldHeight - (player.y / tileSize));
+
+            socket.emit('player_move', { x: player.x, y: player.y, name: myName });
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (!gameStarted || world.length === 0) return;
+
+            const camX = player.x - canvas.width / 2;
+            const camY = player.y - canvas.height / 2;
+
+            ctx.save();
+            ctx.translate(-camX, -camY);
+
+            const startCol = Math.max(0, Math.floor(camX / tileSize));
+            const endCol = Math.min(worldWidth, Math.ceil((camX + canvas.width) / tileSize));
+            const startRow = Math.max(0, Math.floor(camY / tileSize));
+            const endRow = Math.min(worldHeight, Math.ceil((camY + canvas.height) / tileSize));
+
+            for (let r = startRow; r < endRow; r++) {
+                for (let c = startCol; c < endCol; c++) {
+                    let bId = world[r][c];
+                    if (bId > 0) {
+                        let block = BLOCK_TYPES[bId];
+                        ctx.fillStyle = block.color || '#888';
+                        ctx.fillRect(c * tileSize, r * tileSize, tileSize, tileSize);
+
+                        if (block.topColor && (r === 0 || world[r-1][c] === 0)) {
+                            ctx.fillStyle = block.topColor;
+                            ctx.fillRect(c * tileSize, r * tileSize, tileSize, 4);
+                        }
+
+                        ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+                        ctx.strokeRect(c * tileSize, r * tileSize, tileSize, tileSize);
+                    }
+                }
+            }
+
+            for (let id in players) {
+                let p = players[id];
+                if (p.name !== myName) {
+                    ctx.fillStyle = '#3b82f6';
+                    ctx.fillRect(p.x, p.y, 14, 36);
+                    ctx.fillStyle = '#f5d0b1';
+                    ctx.fillRect(p.x - 2, p.y - 12, 18, 14);
+                    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+                    ctx.fillRect(p.x - 10, p.y - 30, ctx.measureText(p.name).width + 12, 16);
+                    ctx.fillStyle = '#fff';
+                    ctx.font = '12px monospace';
+                    ctx.fillText(p.name, p.x - 6, p.y - 18);
+                }
+            }
+
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.fillStyle = '#f5d0b1';
+            ctx.fillRect(player.x - 2, player.y - 12, 18, 14);
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(player.x + 2, player.y - 8, 3, 3);
+            ctx.fillRect(player.x + 9, player.y - 8, 3, 3);
+
+            mobs.forEach(m => {
+                ctx.fillStyle = m.type === 'zombie' ? '#2e7d32' : (m.type === 'creeper' ? '#4caf50' : '#e91e63');
+                ctx.fillRect(m.x, m.y, m.width, m.height);
+                ctx.fillStyle = '#fff';
+                ctx.font = '10px monospace';
+                ctx.fillText(m.type, m.x - 4, m.y - 6);
+            });
+
+            ctx.restore();
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+        requestAnimationFrame(loop);
+    </script>
 </body>
 </html>
 """
 
+@app.route('/')
+def index():
+    return render_template_string(HTML_CLIENT)
+
+def generate_world():
+    width = 350
+    height = 120
+    w = [[0 for _ in range(width)] for _ in range(height)]
+    
+    import random
+    import math
+
+    for x in range(width):
+        surface_y = int(55 + 15 * math.sin(x * 0.03) + 8 * math.sin(x * 0.08) + random.randint(-1, 1))
+        
+        for y in range(height):
+            if y > surface_y + 35:
+                w[y][x] = 7 # Deepslate
+            elif y > surface_y + 5:
+                w[y][x] = 3 # Stone
+            elif y > surface_y:
+                w[y][x] = 2 # Dirt
+            elif y == surface_y:
+                w[y][x] = 1 # Grass
+                
+        if random.random() < 0.06 and 20 < x < width - 20:
+            tree_base = surface_y
+            for ty in range(tree_base - 5, tree_base):
+                if ty >= 0:
+                    w[ty][x] = 4
+            for ly in range(tree_base - 8, tree_base - 4):
+                for lx in range(x - 2, x + 3):
+                    if 0 <= lx < width and 0 <= ly < height and w[ly][lx] == 0:
+                        w[ly][lx] = 5
+
+    hx = 165
+    hy = 42
+    for y in range(height):
+        if w[y][hx] > 0:
+            hy = y - 6
+            break
+
+    for rx in range(hx, hx + 10):
+        for ry in range(hy, hy + 7):
+            if rx == hx or rx == hx + 9 or ry == hy or ry == hy + 6:
+                if (ry == hy + 3 or ry == hy + 4) and (rx == hx + 2 or rx == hx + 7):
+                    w[ry][rx] = 8
+                else:
+                    w[ry][rx] = 6
+            elif ry > hy and ry < hy + 6:
+                w[ry][rx] = 0
+
+    w[hy + 5][hx + 1] = 9
+    w[hy + 4][hx + 1] = 9
+    w[hy + 3][hx + 1] = 9
+    w[hy + 5][hx + 8] = 10
+    w[hy + 1][hx + 5] = 13
+
+    return w, width, height
+
+world_data, world_width, world_height = generate_world()
+
+@socketio.on('join')
+def handle_join(data):
+    name = data.get('name', 'Player')
+    players[request.sid] = {'name': name, 'x': 170 * 20, 'y': 30 * 20}
+    emit('init_world', {'world': world_data, 'width': world_width, 'height': world_height, 'spawn_x': 170, 'spawn_y': 35})
+
+@socketio.on('player_move')
+def handle_move(data):
+    if request.sid in players:
+        players[request.sid]['x'] = data.get('x')
+        players[request.sid]['y'] = data.get('y')
+
+@socketio.on('break_block')
+def handle_break(data):
+    bx, by = data.get('x'), data.get('y')
+    if 0 <= bx < world_width and 0 <= by < world_height:
+        world_data[by][bx] = 0
+        socketio.emit('world_update', {'world': world_data})
+
+@socketio.on('place_block')
+def handle_place(data):
+    bx, by, btype = data.get('x'), data.get('y'), data.get('type')
+    if 0 <= bx < world_width and 0 <= by < world_height:
+        world_data[by][bx] = btype
+        socketio.emit('world_update', {'world': world_data})
+
+import time
+import threading
+
+def background_game_loop():
+    mobs = [
+        {'id': 1, 'type': 'zombie', 'x': 100 * 20, 'y': 45 * 20, 'width': 14, 'height': 36},
+        {'id': 2, 'type': 'skeleton', 'x': 220 * 20, 'y': 45 * 20, 'width': 14, 'height': 36},
+        {'id': 3, 'type': 'pig', 'x': 140 * 20, 'y': 48 * 20, 'width': 20, 'height': 14},
+        {'id': 4, 'type': 'creeper', 'x': 260 * 20, 'y': 45 * 20, 'width': 14, 'height': 34}
+    ]
+    while True:
+        time.sleep(0.05)
+        socketio.emit('state_update', {'players': players, 'mobs': mobs})
+
+threading.Thread(target=background_game_loop, daemon=True).start()
+
 if __name__ == '__main__':
-    port = int(os.environ.get("PORT", 5000))
-    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+    port = int(os.environ.get('PORT', 5000))
+    socketio.run(app, host='0.0.0.0', port=port, allow_unsafe_werkzeug=True)
+```[file-tag: code-generated-file-adc9d39f-826e-454c-90fa-be585f1b0556]
+
+---
+
+### How to Deploy on Render:
+1. Create a new **Web Service** on Render and link your GitHub repository containing these three files.
+2. **Build Command:** `pip install -r requirements.txt`
+3. **Start Command:** `gunicorn -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -w 1 minecraft_lan.py:app` (or simply let the Procfile run `python minecraft_lan.py`).
+4. Access your live Render URL to play multiplayer Minecraft Java 26.3 directly in your browser!
