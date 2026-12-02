@@ -1,1 +1,1 @@
-web: python pokebattle_lan.py
+web: python minecraft_lan.py
