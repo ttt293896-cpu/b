@@ -671,9 +671,3 @@ threading.Thread(target=background_game_loop, daemon=True).start()
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     socketio.run(app, host='0.0.0.0', port=port, allow_unsafe_werkzeug=True)
-
-### How to Deploy on Render:
-1. Create a new **Web Service** on Render and link your GitHub repository containing these three files.
-2. **Build Command:** `pip install -r requirements.txt`
-3. **Start Command:** `gunicorn -k geventwebsocket.gunicorn.workers.GeventWebSocketWorker -w 1 minecraft_lan.py:app` (or simply let the Procfile run `python minecraft_lan.py`).
-4. Access your live Render URL to play multiplayer Minecraft Java 26.3 directly in your browser!
