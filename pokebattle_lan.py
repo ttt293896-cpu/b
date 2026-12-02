@@ -1086,4 +1086,4 @@ if __name__ == '__main__':
     print(f"👉 שלח לחבר שלך ב-Wi-Fi את הכתובת: http://{local_ip}:5000")
     print(f"👉 אצלך במחשב היכנס ל:             http://localhost:5000")
     print("="*55 + "\n")
-    socketio.run(app, host='0.0.0.0', port=5000, debug=False)
+    socketio.run(app, host='0.0.0.0', port=5000, debug=False, allow_unsafe_werkzeug=True)
