@@ -671,9 +671,6 @@ threading.Thread(target=background_game_loop, daemon=True).start()
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5000))
     socketio.run(app, host='0.0.0.0', port=port, allow_unsafe_werkzeug=True)
-```[file-tag: code-generated-file-adc9d39f-826e-454c-90fa-be585f1b0556]
-
----
 
 ### How to Deploy on Render:
 1. Create a new **Web Service** on Render and link your GitHub repository containing these three files.
