@@ -26,7 +26,7 @@ def generate_default_world():
                 w[x][y] = 1  # אדמה
             elif y == 15:
                 w[x][y] = 2  # דשא למעלה
-    # בניית בית התחלתי במרכז (כמו בתמונה)
+    # בניית בית התחלתי במרכז
     for x in range(25, 33):
         for y in range(10, 15):
             if x == 25 or x == 32 or y == 10 or y == 14:
@@ -163,7 +163,7 @@ HTML_TEMPLATE = """
 <div id="loginScreen" class="login-screen">
     <div class="login-box">
         <h2 style="color: #facc15; margin-top:0;">⛏️ Minecraft 2D (26.3)</h2>
-        <p>הכנס לשרת ושחק עם חבר שלך ב-LAN או ברשת!</p>
+        <p>הכנס לשרת ושחק עם חבר שלך ברשת!</p>
         <input type="text" id="playerName" placeholder="השם שלך..." maxlength="12" value="סטיב">
         <br>
         <button onclick="joinServer()">התחל לשחק! 🚀</button>
@@ -252,7 +252,7 @@ HTML_TEMPLATE = """
     function checkSolid(x, y) {
         if (x < 0 || x >= 60 || y < 0 || y >= 25) return true;
         const b = world[x][y];
-        return b > 0 && b !== 7 && b !== 8; // סולם ומיטה לא חוסמים תנועה כמו קיר מלא
+        return b > 0 && b !== 7 && b !== 8;
     }
 
     function checkLadder(x, y) {
@@ -265,15 +265,12 @@ HTML_TEMPLATE = """
         const clickX = Math.floor((e.clientX - rect.left) / TILE_SIZE);
         const clickY = Math.floor((e.clientY - rect.top) / TILE_SIZE);
 
-        // חישוב מרחק מהשחקן
         if (players[mySid]) {
             const p = players[mySid];
             if (Math.abs(clickX - p.x) <= 4 && Math.abs(clickY - p.y) <= 4) {
                 if (e.button === 0) {
-                    // שבירת בלוק (לחיצה שמאלית)
                     socket.emit('modify_block', { x: clickX, y: clickY, action: 'break' });
                 } else if (e.button === 2) {
-                    // הנחת בלוק (לחיצה ימנית)
                     socket.emit('modify_block', { x: clickX, y: clickY, action: 'place', block_type: selectedBlockType });
                 }
             }
@@ -295,11 +292,10 @@ HTML_TEMPLATE = """
             if (keys.w) myY -= 0.1;
             if (keys.s) myY += 0.1;
         } else {
-            myVelY += 0.015; // כוח כבידה
+            myVelY += 0.015;
             myY += myVelY;
         }
 
-        // בדיקת התנגשויות קרקע
         let floorX = Math.floor(myX);
         let feetY = Math.floor(myY + 1);
         if (checkSolid(floorX, feetY)) {
@@ -310,7 +306,6 @@ HTML_TEMPLATE = """
             isGrounded = false;
         }
 
-        // שליחת מיקום לשרת
         socket.emit('player_move', { x: myX, y: myY });
         players[mySid].x = myX;
         players[mySid].y = myY;
@@ -320,31 +315,29 @@ HTML_TEMPLATE = """
         ctx.fillStyle = '#7ca6c7';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-        // ציור עולם הבלוקים
         for (let x = 0; x < 60; x++) {
             for (let y = 0; y < 25; y++) {
                 const b = world[x][y];
                 if (b === 0) continue;
 
                 let color = '#8b5cf6';
-                if (b === 1) color = '#854d0e'; // אדמה
-                else if (b === 2) color = '#22c55e'; // דשא
-                else if (b === 3) color = '#64748b'; // אבן
-                else if (b === 4) color = '#a16207'; // עץ אלון
-                else if (b === 5) color = '#ca8a04'; // לוחות עץ
-                else if (b === 6) color = 'rgba(255,255,255,0.5)'; // זכוכית
-                else if (b === 7) color = '#78350f'; // סולם
-                else if (b === 8) color = '#dc2626'; // מיטה
-                else if (b === 9) color = '#f97316'; // נחושת 26.3
-                else if (b === 10) color = '#991b1b'; // לבני נתר
-                else if (b === 11) color = '#facc15'; // פנס
+                if (b === 1) color = '#854d0e';
+                else if (b === 2) color = '#22c55e';
+                else if (b === 3) color = '#64748b';
+                else if (b === 4) color = '#a16207';
+                else if (b === 5) color = '#ca8a04';
+                else if (b === 6) color = 'rgba(255,255,255,0.5)';
+                else if (b === 7) color = '#78350f';
+                else if (b === 8) color = '#dc2626';
+                else if (b === 9) color = '#f97316';
+                else if (b === 10) color = '#991b1b';
+                else if (b === 11) color = '#facc15';
 
                 ctx.fillStyle = color;
                 ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
                 ctx.strokeStyle = 'rgba(0,0,0,0.15)';
                 ctx.strokeRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
 
-                // עיצוב מיוחד לסולם ולמיטה
                 if (b === 7) {
                     ctx.fillStyle = '#fef3c7';
                     ctx.fillRect(x * TILE_SIZE + 10, y * TILE_SIZE, 4, TILE_SIZE);
@@ -353,19 +346,15 @@ HTML_TEMPLATE = """
             }
         }
 
-        // ציור השחקנים
         for (let sid in players) {
             let p = players[sid];
             let px = p.x * TILE_SIZE;
             let py = p.y * TILE_SIZE;
 
-            // גוף סטיב
             ctx.fillStyle = p.color;
             ctx.fillRect(px + 6, py + 10, 20, 22);
-            // ראש
             ctx.fillStyle = '#fcd34d';
             ctx.fillRect(px + 6, py - 4, 20, 16);
-            // שם השחקן מעל הראש
             ctx.fillStyle = 'white';
             ctx.font = 'bold 12px sans-serif';
             ctx.textAlign = 'center';
@@ -382,3 +371,7 @@ HTML_TEMPLATE = """
 </body>
 </html>
 """
+
+if __name__ == '__main__':
+    port = int(os.environ.get("PORT", 5000))
+    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
