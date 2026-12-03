@@ -483,7 +483,7 @@ async def ws_handler(request):
                     bx = int(data.get("x", -1))
                     by = int(data.get("y", -1))
                     bval = int(data.get("val", 0))
-                    if 0 <= bx < WORLD_W && 0 <= by < WORLD_H - 1:
+                    if 0 <= bx < WORLD_W and 0 <= by < WORLD_H - 1:
                         WORLD[by][bx] = bval
                         await broadcast({"type": "block_update", "x": bx, "y": by, "val": bval})
                         await apply_sand_gravity_around(bx, by)
