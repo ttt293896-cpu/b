@@ -6,42 +6,29 @@ import math
 from aiohttp import web
 
 PORT = int(os.environ.get("PORT", 8080))
+USERS_FILE = "world_users.json"
 
 WORLD_W = 280
 WORLD_H = 130
 SPAWN_X = WORLD_W // 2
 
-# Block IDs (0..29):
-# 0: Air
-# 1: Grass Block
-# 2: Dirt
-# 3: Stone
-# 4: Oak Log
-# 5: Oak Leaves
-# 6: Oak Planks
-# 7: Cobblestone
-# 8: Sand
-# 9: Water
-# 10: Coal Ore
-# 11: Copper Ore
-# 12: Iron Ore
-# 13: Diamond Ore
-# 14: Bedrock
-# 15: Glass
-# 16: Torch
-# 17: Crafting Table
-# 18: Furnace
-# 19: Oak Door (closed)
-# 20: Oak Door (open)
-# 21: Tall Grass
-# 22: Farmland (dry)
-# 23: Farmland (wet)
-# 24: Wheat Stage 1
-# 25: Wheat Stage 2
-# 26: Wheat Stage 3
-# 27: Chest
-# 28: TNT
-# 29: Bricks
+def load_user_database():
+    if os.path.exists(USERS_FILE):
+        try:
+            with open(USERS_FILE, "r") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def save_user_database():
+    try:
+        with open(USERS_FILE, "w") as f:
+            json.dump(SAVED_USERS, f)
+    except Exception:
+            pass
+
+SAVED_USERS = load_user_database()
 
 def generate_world():
     random.seed(1337)
@@ -87,7 +74,6 @@ def generate_world():
                 if y > 53:
                     world[y][x] = 9  # Water
 
-    # Carve underground caves (deep enough not to expose dark wall under shallow beach water)
     for _ in range(42):
         cx = random.randint(15, WORLD_W - 15)
         cy = random.randint(64, WORLD_H - 12)
@@ -102,7 +88,6 @@ def generate_world():
             cx += random.choice([-1, 0, 1])
             cy += random.choice([-1, 0, 1])
 
-    # Trees & Tall Grass
     x = 12
     while x < WORLD_W - 12:
         surf = heights[x]
@@ -123,7 +108,7 @@ def generate_world():
                 x += 5
                 continue
             elif world[surf - 1][x] == 0 and random.random() < 0.42:
-                world[surf - 1][x] = 21  # Tall Grass
+                world[surf - 1][x] = 21
         x += 1
 
     return world, heights, heights[SPAWN_X]
@@ -145,12 +130,10 @@ def find_safe_ground_y(x_int, start_y=25):
             return float(y)
     return float(HEIGHTS[x_int])
 
-# Server-side animals spawned directly on solid ground
 ENTITIES = []
 ANIMAL_TYPES = ["sheep", "cow", "horse", "chicken", "pig"]
 for i in range(28):
     ax = random.randint(18, WORLD_W - 18)
-    # Avoid spawning in deep water
     while WORLD[HEIGHTS[ax]][ax] == 9:
         ax = random.randint(18, WORLD_W - 18)
     ay = find_safe_ground_y(ax, HEIGHTS[ax] - 2)
@@ -183,10 +166,9 @@ async def broadcast(msg_dict, exclude=None):
         SOCKETS.discard(ws)
 
 async def apply_sand_gravity_around(bx, by):
-    # Check column upward from (bx, by) so stacked sand blocks fall cleanly
     for x in range(max(1, bx - 1), min(WORLD_W - 1, bx + 2)):
         for y in range(min(WORLD_H - 3, by + 1), 1, -1):
-            if WORLD[y][x] == 8:  # Sand
+            if WORLD[y][x] == 8:
                 dest_y = y
                 while dest_y + 1 < WORLD_H - 1 and WORLD[dest_y + 1][x] in (0, 9, 21):
                     dest_y += 1
@@ -202,23 +184,21 @@ async def world_simulation_loop():
         await asyncio.sleep(0.1)
         tick += 1
 
-        # 1. Simulate animals AI & gravity
         for ent in ENTITIES:
             if ent["hurt_cd"] > 0:
                 ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.1)
 
             ent["timer"] -= 0.1
             if ent["timer"] <= 0:
-                ent["timer"] = random.uniform(1.0, 3.5)
-                choice = random.choice(["idle", "walk", "walk"])
+                ent["timer"] = random.uniform(1.2, 4.0)
+                choice = random.choice(["idle", "walk", "walk", "walk"])
                 if choice == "idle":
                     ent["vx"] = 0.0
                 else:
                     ent["dir"] = random.choice([-1, 1])
-                    speed = 2.6 if ent["type"] == "horse" else 1.5
+                    speed = 1.8 if ent["type"] == "horse" else 1.0
                     ent["vx"] = ent["dir"] * speed
 
-            # Gravity
             ent["vy"] = min(16.0, ent["vy"] + 2.4)
             nx = ent["x"] + ent["vx"] * 0.1
             bx = int(math.floor(nx + (0.35 if ent["vx"] > 0 else -0.35)))
@@ -247,7 +227,6 @@ async def world_simulation_loop():
         if SOCKETS:
             await broadcast({"type": "entities", "entities": ENTITIES})
 
-        # 2. Farmland hydration & wheat growth every 2 seconds
         if tick % 20 == 0:
             changed = []
             for _ in range(50):
@@ -290,6 +269,7 @@ async def ws_handler(request):
     await ws.prepare(request)
     SOCKETS.add(ws)
     pid = str(random.randint(100000, 999999))
+    current_username = None
 
     try:
         async for msg in ws:
@@ -297,31 +277,65 @@ async def ws_handler(request):
                 data = json.loads(msg.data)
                 mtype = data.get("type")
 
-                if mtype == "join":
-                    name = str(data.get("name", "Player"))[:16] or "Player"
-                    skin = int(data.get("skin", 0))
+                if mtype == "auth":
+                    uname = str(data.get("name", "Player"))[:16].strip() or "Player"
+                    pwd = str(data.get("password", ""))
+                    
+                    if uname in SAVED_USERS:
+                        if SAVED_USERS[uname]["password"] == pwd:
+                            current_username = uname
+                            await ws.send_str(json.dumps({"type": "auth_ok", "exists": True}))
+                        else:
+                            await ws.send_str(json.dumps({"type": "auth_error", "msg": "סיסמה שגויה עבור שם משתמש קיים!"}))
+                            continue
+                    else:
+                        SAVED_USERS[uname] = {
+                            "password": pwd,
+                            "skin": int(data.get("skin", 0)),
+                            "inv": [None] * 36,
+                            "armor": [None, None, None, None],
+                            "x": SPAWN_X + 0.5,
+                            "y": float(SPAWN_Y)
+                        }
+                        save_user_database()
+                        current_username = uname
+                        await ws.send_str(json.dumps({"type": "auth_ok", "exists": False}))
+
+                elif mtype == "join" and current_username:
+                    u_data = SAVED_USERS[current_username]
+                    skin = u_data.get("skin", 0)
                     PLAYERS[pid] = {
                         "id": pid,
-                        "name": name,
+                        "name": current_username,
                         "skin": skin,
-                        "x": SPAWN_X + 0.5,
-                        "y": float(SPAWN_Y),
+                        "x": u_data.get("x", SPAWN_X + 0.5),
+                        "y": u_data.get("y", float(SPAWN_Y)),
                         "dir": 1,
                         "held": 0,
                         "swing": 0,
                         "hp": 20,
-                        "armor": [0, 0, 0, 0]
+                        "armor": [a["id"] if a else 0 for a in u_data.get("armor", [0,0,0,0])]
                     }
                     await ws.send_str(json.dumps({
                         "type": "init",
                         "id": pid,
                         "world": WORLD,
                         "heights": HEIGHTS,
-                        "spawn": {"x": SPAWN_X + 0.5, "y": float(SPAWN_Y)},
+                        "spawn": {"x": PLAYERS[pid]["x"], "y": PLAYERS[pid]["y"]},
                         "players": PLAYERS,
-                        "entities": ENTITIES
+                        "entities": ENTITIES,
+                        "saved_inv": u_data.get("inv", [None]*36),
+                        "saved_armor": u_data.get("armor", [None,None,None,None])
                     }))
                     await broadcast({"type": "player_join", "player": PLAYERS[pid]}, exclude=ws)
+
+                elif mtype == "save_state" and current_username:
+                    if current_username in SAVED_USERS:
+                        SAVED_USERS[current_username]["inv"] = data.get("inv", [])
+                        SAVED_USERS[current_username]["armor"] = data.get("armor", [])
+                        SAVED_USERS[current_username]["x"] = data.get("x", SPAWN_X + 0.5)
+                        SAVED_USERS[current_username]["y"] = data.get("y", float(SPAWN_Y))
+                        save_user_database()
 
                 elif mtype == "move" and pid in PLAYERS:
                     p = PLAYERS[pid]
@@ -332,6 +346,9 @@ async def ws_handler(request):
                     p["swing"] = float(data.get("swing", 0))
                     p["hp"] = int(data.get("hp", 20))
                     p["armor"] = data.get("armor", [0, 0, 0, 0])
+                    if current_username and current_username in SAVED_USERS:
+                        SAVED_USERS[current_username]["x"] = p["x"]
+                        SAVED_USERS[current_username]["y"] = p["y"]
                     await broadcast({"type": "player_move", "player": p}, exclude=ws)
 
                 elif mtype == "block":
@@ -362,7 +379,6 @@ async def ws_handler(request):
                                     "horse": [(106, 2)]
                                 }.get(ent["type"], [])
                                 await ws.send_str(json.dumps({"type": "mob_drops", "drops": drops}))
-                                # Respawn animal far away on solid ground
                                 nx = random.randint(18, WORLD_W - 18)
                                 while abs(nx - ent["x"]) < 30 or WORLD[HEIGHTS[nx]][nx] == 9:
                                     nx = random.randint(18, WORLD_W - 18)
@@ -396,7 +412,7 @@ async def ws_handler(request):
     return ws
 
 HTML_PAGE = r"""<!DOCTYPE html>
-<html lang="en">
+<html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -424,7 +440,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .mc-sub { font-size: 13px; color: #333; font-weight: bold; margin-bottom: 18px; }
   .mc-input {
     width: 100%; padding: 10px 12px; font-size: 16px; font-family: inherit; font-weight: bold;
-    background: #000; color: #fff; border: 3px solid #555; margin-bottom: 14px; outline: none;
+    background: #000; color: #fff; border: 3px solid #555; margin-bottom: 14px; outline: none; text-align: right;
   }
   .skin-row { display: flex; justify-content: center; gap: 10px; margin-bottom: 18px; }
   .skin-btn {
@@ -447,7 +463,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .tag-box {
     background: rgba(0,0,0,0.58); border: 2px solid rgba(255,255,255,0.25);
-    padding: 6px 10px; line-height: 1.5;
+    padding: 6px 10px; line-height: 1.5; text-align: right;
   }
 
   #bottom-hud {
@@ -464,8 +480,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .inv-slot {
     width: 48px; height: 48px;
     background: #8b8b8b;
-    border-top: 3px solid #373737; border-left: 3px solid #373737;
-    border-right: 3px solid #ffffff; border-bottom: 3px solid #ffffff;
+    border-top: 3px solid #373737; border-right: 3px solid #373737;
+    border-left: 3px solid #ffffff; border-bottom: 3px solid #ffffff;
     display: flex; align-items: center; justify-content: center; position: relative;
     cursor: pointer;
   }
@@ -478,19 +494,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .hotbar-slot.selected {
     border-color: #fff; background: rgba(210,210,210,0.7); transform: scale(1.06); z-index: 2;
   }
-  .slot-num { position: absolute; top: 2px; left: 4px; font-size: 11px; color: #ddd; text-shadow: 1px 1px 0 #000; }
-  .slot-count { position: absolute; bottom: 1px; right: 3px; font-size: 12px; font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000; }
+  .slot-num { position: absolute; top: 2px; right: 4px; font-size: 11px; color: #ddd; text-shadow: 1px 1px 0 #000; }
+  .slot-count { position: absolute; bottom: 1px; left: 3px; font-size: 12px; font-weight: bold; color: #fff; text-shadow: 1px 1px 0 #000; }
+  .slot-durability { position: absolute; bottom: 0; right: 2px; left: 2px; height: 3px; background: #333; }
+  .slot-durability-fill { height: 100%; background: #55ff55; }
   #item-label { font-size: 14px; font-weight: bold; text-shadow: 2px 2px 0 #000; height: 18px; }
 
-  #chat-box { position: absolute; bottom: 118px; left: 12px; width: 340px; display: flex; flex-direction: column; gap: 4px; }
-  #chat-log { max-height: 140px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; font-size: 13px; text-shadow: 1px 1px 0 #000; }
+  #chat-box { position: absolute; bottom: 118px; right: 12px; width: 340px; display: flex; flex-direction: column; gap: 4px; }
+  #chat-log { max-height: 140px; overflow: hidden; display: flex; flex-direction: column; gap: 2px; font-size: 13px; text-shadow: 1px 1px 0 #000; text-align: right; }
   .chat-line { background: rgba(0,0,0,0.48); padding: 3px 6px; }
   #chat-input {
     display: none; pointer-events: auto; background: rgba(0,0,0,0.8); border: 2px solid #fff; color: #fff;
-    padding: 6px 8px; font-family: inherit; font-size: 13px; outline: none;
+    padding: 6px 8px; font-family: inherit; font-size: 13px; outline: none; text-align: right;
   }
 
-  /* MINECRAFT CLASSIC INVENTORY + RECIPE BOOK OVERLAY */
   #inv-overlay {
     display: none; pointer-events: auto; position: fixed; inset: 0;
     background: rgba(0,0,0,0.62); z-index: 25;
@@ -499,7 +516,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .mc-window {
     background: #c6c6c6; border: 4px solid #000;
     box-shadow: inset 4px 4px 0 #ffffff, inset -4px -4px 0 #555555, 0 12px 32px rgba(0,0,0,0.8);
-    padding: 14px; color: #3f3f3f;
+    padding: 14px; color: #3f3f3f; text-align: right;
   }
   #recipe-book-panel {
     width: 310px; height: 432px; display: none; flex-direction: column;
@@ -547,8 +564,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .craft-grid-3x3 { display: grid; grid-template-columns: repeat(3, 48px); gap: 3px; }
   .book-btn {
     margin-top: 14px; padding: 6px 12px; background: #8b8b8b;
-    border-top: 3px solid #fff; border-left: 3px solid #fff;
-    border-right: 3px solid #373737; border-bottom: 3px solid #373737;
+    border-top: 3px solid #fff; border-right: 3px solid #fff;
+    border-left: 3px solid #373737; border-bottom: 3px solid #373737;
     cursor: pointer; display: flex; align-items: center; gap: 6px;
     font-family: inherit; font-weight: bold; font-size: 12px; color: #222;
   }
@@ -562,14 +579,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <div id="join-screen">
   <div class="mc-panel">
     <div class="mc-title">MINECRAFT 2D</div>
-    <div class="mc-sub">TRUE SURVIVAL MULTIPLAYER</div>
-    <input id="player-name" class="mc-input" maxlength="16" placeholder="Enter username..." value="Steve">
+    <div class="mc-sub">כניסה / הרשמה למשחק מרובה משתתפים</div>
+    <input id="player-name" class="mc-input" maxlength="16" placeholder="הכנס שם משתמש (למשל daniel123)..." value="">
+    <input id="player-password" type="password" class="mc-input" placeholder="הכנס סיסמה..." value="">
     <div class="skin-row">
-      <button class="skin-btn active" data-skin="0">Steve</button>
-      <button class="skin-btn" data-skin="1">Alex</button>
-      <button class="skin-btn" data-skin="2">Knight</button>
+      <button class="skin-btn active" data-skin="0">סטיב</button>
+      <button class="skin-btn" data-skin="1">אלכס</button>
+      <button class="skin-btn" data-skin="2">אביר</button>
     </div>
-    <button id="join-btn" class="mc-btn">PLAY SURVIVAL</button>
+    <button id="join-btn" class="mc-btn">התחל לשחק / היכנס</button>
+    <div id="auth-msg" style="margin-top:10px; color:red; font-weight:bold; font-size:13px;"></div>
   </div>
 </div>
 
@@ -577,45 +596,44 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 <div id="hud">
   <div id="top-bar">
-    <div class="tag-box">
-      <div><b>Online:</b> <span id="online-count">1</span> players | <b>Time:</b> <span id="time-label">Day</span></div>
-      <div><b>Coords:</b> <span id="coords">0, 0</span></div>
-      <div style="font-size:11px;color:#ddd;">A/D Move | Space Jump | LMB Mine/Attack | RMB Use/Place | E Inventory | T Chat | R Spawn</div>
-    </div>
     <div class="tag-box" id="player-list"></div>
+    <div class="tag-box">
+      <div><b>שחקנים מחוברים:</b> <span id="online-count">1</span> | <b>זמן:</b> <span id="time-label">יום</span></div>
+      <div><b>קואורדינטות:</b> <span id="coords">0, 0</span></div>
+      <div style="font-size:11px;color:#ddd;">A/D תנועה | רווח קפיצה | לחיצה שמאלית כריה/תקיפה | ימנית הנחה/פעולה | E תיק | T צ'אט | R חזרה לספאון</div>
+    </div>
   </div>
 
   <div id="chat-box">
     <div id="chat-log"></div>
-    <input id="chat-input" maxlength="120" placeholder="Press Enter to send...">
+    <input id="chat-input" maxlength="120" placeholder="הקש Enter לשליחת הודעה...">
   </div>
 
   <div id="bottom-hud">
     <div id="item-label"></div>
     <div id="armor-bar"></div>
     <div id="status-bars">
-      <div class="bar-group" id="hearts-bar"></div>
       <div class="bar-group" id="hunger-bar"></div>
+      <div class="bar-group" id="hearts-bar"></div>
     </div>
     <div id="hotbar"></div>
   </div>
 </div>
 
-<!-- CLASSIC INVENTORY + RECIPE BOOK -->
 <div id="inv-overlay">
   <div id="recipe-book-panel" class="mc-window">
     <div class="rb-header">
-      <span>📖 Recipe Book</span>
-      <span style="font-size:11px;color:#554400;">Yellow = Ready!</span>
+      <span>📖 ספר מתכונים</span>
+      <span style="font-size:11px;color:#554400;">צהוב = מוכן ליצירה!</span>
     </div>
     <div class="rb-tabs">
-      <button class="rb-tab active" data-cat="all">All</button>
-      <button class="rb-tab" data-cat="tools">Tools</button>
-      <button class="rb-tab" data-cat="armor">Armor</button>
-      <button class="rb-tab" data-cat="blocks">Blocks</button>
+      <button class="rb-tab active" data-cat="all">הכל</button>
+      <button class="rb-tab" data-cat="tools">כלים</button>
+      <button class="rb-tab" data-cat="armor">שריון</button>
+      <button class="rb-tab" data-cat="blocks">בלוקים</button>
     </div>
     <div id="rb-grid"></div>
-    <div id="rb-tooltip">Click any recipe to learn or craft it!</div>
+    <div id="rb-tooltip">לחץ על מתכון כדי ליצור אותו!</div>
   </div>
 
   <div id="main-inv-panel" class="mc-window">
@@ -623,16 +641,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="armor-col" id="armor-slots"></div>
       <canvas id="char-preview" width="112" height="204"></canvas>
       <div class="craft-area">
-        <div style="font-weight:bold;font-size:15px;" id="craft-title">Crafting (2x2)</div>
+        <div style="font-weight:bold;font-size:15px;" id="craft-title">יצירה (2x2)</div>
         <div class="craft-row">
-          <div id="craft-grid" class="craft-grid-2x2"></div>
-          <div style="font-size:26px;font-weight:bold;color:#555;">➔</div>
           <div id="craft-output" class="inv-slot"></div>
+          <div style="font-size:26px;font-weight:bold;color:#555;">➔</div>
+          <div id="craft-grid" class="craft-grid-2x2"></div>
         </div>
-        <button id="toggle-book-btn" class="book-btn">📗 Recipe Book</button>
+        <button id="toggle-book-btn" class="book-btn">📗 ספר מתכונים</button>
       </div>
     </div>
-    <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">Inventory (Click slot to move / Right-click for 1)</div>
+    <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">תיק חפצים (קליק להזזה / ימני לחצי)</div>
     <div id="main-inv-grid" class="inv-grid-9"></div>
     <div id="hotbar-inv-grid" class="hotbar-grid-9"></div>
   </div>
@@ -675,10 +693,10 @@ const ITEMS = {
   29: { name: "Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
 
   100: { name: "Stick", stack: 64 },
-  101: { name: "Raw Beef", stack: 64, food: 3 },
-  102: { name: "Raw Porkchop", stack: 64, food: 3 },
-  103: { name: "Raw Mutton", stack: 64, food: 2 },
-  104: { name: "Raw Chicken", stack: 64, food: 2 },
+  101: { name: "Raw Beef", stack: 64, food: 3, cookResult: 130 },
+  102: { name: "Raw Porkchop", stack: 64, food: 3, cookResult: 131 },
+  103: { name: "Raw Mutton", stack: 64, food: 2, cookResult: 132 },
+  104: { name: "Raw Chicken", stack: 64, food: 2, cookResult: 133 },
   105: { name: "White Wool", stack: 64 },
   106: { name: "Leather", stack: 64 },
   107: { name: "Feather", stack: 64 },
@@ -693,53 +711,57 @@ const ITEMS = {
   122: { name: "Empty Bucket", stack: 16 },
   123: { name: "Water Bucket", stack: 1 },
 
-  201: { name: "Wooden Pickaxe", toolType: "pickaxe", tier: 1, speed: 2.2, dmg: 3, stack: 1 },
-  202: { name: "Stone Pickaxe", toolType: "pickaxe", tier: 2, speed: 3.4, dmg: 4, stack: 1 },
-  203: { name: "Copper Pickaxe", toolType: "pickaxe", tier: 3, speed: 4.5, dmg: 4, stack: 1 },
-  204: { name: "Iron Pickaxe", toolType: "pickaxe", tier: 4, speed: 5.8, dmg: 5, stack: 1 },
-  205: { name: "Diamond Pickaxe", toolType: "pickaxe", tier: 5, speed: 8.0, dmg: 6, stack: 1 },
+  130: { name: "Steak", stack: 64, food: 8 },
+  131: { name: "Cooked Porkchop", stack: 64, food: 8 },
+  132: { name: "Cooked Mutton", stack: 64, food: 6 },
+  133: { name: "Cooked Chicken", stack: 64, food: 6 },
 
-  211: { name: "Wooden Axe", toolType: "axe", tier: 1, speed: 2.2, dmg: 4, stack: 1 },
-  212: { name: "Stone Axe", toolType: "axe", tier: 2, speed: 3.4, dmg: 5, stack: 1 },
-  213: { name: "Copper Axe", toolType: "axe", tier: 3, speed: 4.5, dmg: 6, stack: 1 },
-  214: { name: "Iron Axe", toolType: "axe", tier: 4, speed: 5.8, dmg: 7, stack: 1 },
-  215: { name: "Diamond Axe", toolType: "axe", tier: 5, speed: 8.0, dmg: 8, stack: 1 },
+  201: { name: "Wooden Pickaxe", toolType: "pickaxe", tier: 1, speed: 2.2, dmg: 3, durability: 60, stack: 1 },
+  202: { name: "Stone Pickaxe", toolType: "pickaxe", tier: 2, speed: 3.4, dmg: 4, durability: 130, stack: 1 },
+  203: { name: "Copper Pickaxe", toolType: "pickaxe", tier: 3, speed: 4.5, dmg: 4, durability: 180, stack: 1 },
+  204: { name: "Iron Pickaxe", toolType: "pickaxe", tier: 4, speed: 5.8, dmg: 5, durability: 250, stack: 1 },
+  205: { name: "Diamond Pickaxe", toolType: "pickaxe", tier: 5, speed: 8.0, dmg: 6, durability: 1500, stack: 1 },
 
-  221: { name: "Wooden Shovel", toolType: "shovel", tier: 1, speed: 2.2, dmg: 2, stack: 1 },
-  222: { name: "Stone Shovel", toolType: "shovel", tier: 2, speed: 3.4, dmg: 3, stack: 1 },
-  223: { name: "Copper Shovel", toolType: "shovel", tier: 3, speed: 4.5, dmg: 3, stack: 1 },
-  224: { name: "Iron Shovel", toolType: "shovel", tier: 4, speed: 5.8, dmg: 4, stack: 1 },
-  225: { name: "Diamond Shovel", toolType: "shovel", tier: 5, speed: 8.0, dmg: 5, stack: 1 },
+  211: { name: "Wooden Axe", toolType: "axe", tier: 1, speed: 2.2, dmg: 4, durability: 60, stack: 1 },
+  212: { name: "Stone Axe", toolType: "axe", tier: 2, speed: 3.4, dmg: 5, durability: 130, stack: 1 },
+  213: { name: "Copper Axe", toolType: "axe", tier: 3, speed: 4.5, dmg: 6, durability: 180, stack: 1 },
+  214: { name: "Iron Axe", toolType: "axe", tier: 4, speed: 5.8, dmg: 7, durability: 250, stack: 1 },
+  215: { name: "Diamond Axe", toolType: "axe", tier: 5, speed: 8.0, dmg: 8, durability: 1500, stack: 1 },
 
-  231: { name: "Wooden Hoe", toolType: "hoe", tier: 1, speed: 2.0, dmg: 2, stack: 1 },
-  232: { name: "Stone Hoe", toolType: "hoe", tier: 2, speed: 3.0, dmg: 2, stack: 1 },
-  233: { name: "Copper Hoe", toolType: "hoe", tier: 3, speed: 4.0, dmg: 3, stack: 1 },
-  234: { name: "Iron Hoe", toolType: "hoe", tier: 4, speed: 5.0, dmg: 3, stack: 1 },
-  235: { name: "Diamond Hoe", toolType: "hoe", tier: 5, speed: 6.5, dmg: 4, stack: 1 },
+  221: { name: "Wooden Shovel", toolType: "shovel", tier: 1, speed: 2.2, dmg: 2, durability: 60, stack: 1 },
+  222: { name: "Stone Shovel", toolType: "shovel", tier: 2, speed: 3.4, dmg: 3, durability: 130, stack: 1 },
+  223: { name: "Copper Shovel", toolType: "shovel", tier: 3, speed: 4.5, dmg: 3, durability: 180, stack: 1 },
+  224: { name: "Iron Shovel", toolType: "shovel", tier: 4, speed: 5.8, dmg: 4, durability: 250, stack: 1 },
+  225: { name: "Diamond Shovel", toolType: "shovel", tier: 5, speed: 8.0, dmg: 5, durability: 1500, stack: 1 },
 
-  241: { name: "Wooden Sword", toolType: "sword", tier: 1, speed: 1.5, dmg: 5, stack: 1 },
-  242: { name: "Stone Sword", toolType: "sword", tier: 2, speed: 1.5, dmg: 6, stack: 1 },
-  243: { name: "Copper Sword", toolType: "sword", tier: 3, speed: 1.5, dmg: 7, stack: 1 },
-  244: { name: "Iron Sword", toolType: "sword", tier: 4, speed: 1.5, dmg: 8, stack: 1 },
-  245: { name: "Diamond Sword", toolType: "sword", tier: 5, speed: 1.5, dmg: 10, stack: 1 },
+  231: { name: "Wooden Hoe", toolType: "hoe", tier: 1, speed: 2.0, dmg: 2, durability: 60, stack: 1 },
+  232: { name: "Stone Hoe", toolType: "hoe", tier: 2, speed: 3.0, dmg: 2, durability: 130, stack: 1 },
+  233: { name: "Copper Hoe", toolType: "hoe", tier: 3, speed: 4.0, dmg: 3, durability: 180, stack: 1 },
+  234: { name: "Iron Hoe", toolType: "hoe", tier: 4, speed: 5.0, dmg: 3, durability: 250, stack: 1 },
+  235: { name: "Diamond Hoe", toolType: "hoe", tier: 5, speed: 6.5, dmg: 4, durability: 1500, stack: 1 },
 
-  301: { name: "Copper Helmet", armorSlot: 0, def: 2, mat: "copper", stack: 1 },
-  302: { name: "Copper Chestplate", armorSlot: 1, def: 4, mat: "copper", stack: 1 },
-  303: { name: "Copper Leggings", armorSlot: 2, def: 3, mat: "copper", stack: 1 },
-  304: { name: "Copper Boots", armorSlot: 3, def: 1, mat: "copper", stack: 1 },
+  241: { name: "Wooden Sword", toolType: "sword", tier: 1, speed: 1.5, dmg: 5, durability: 60, stack: 1 },
+  242: { name: "Stone Sword", toolType: "sword", tier: 2, speed: 1.5, dmg: 6, durability: 130, stack: 1 },
+  243: { name: "Copper Sword", toolType: "sword", tier: 3, speed: 1.5, dmg: 7, durability: 180, stack: 1 },
+  244: { name: "Iron Sword", toolType: "sword", tier: 4, speed: 1.5, dmg: 8, durability: 250, stack: 1 },
+  245: { name: "Diamond Sword", toolType: "sword", tier: 5, speed: 1.5, dmg: 10, durability: 1500, stack: 1 },
 
-  311: { name: "Iron Helmet", armorSlot: 0, def: 2, mat: "iron", stack: 1 },
-  312: { name: "Iron Chestplate", armorSlot: 1, def: 6, mat: "iron", stack: 1 },
-  313: { name: "Iron Leggings", armorSlot: 2, def: 5, mat: "iron", stack: 1 },
-  314: { name: "Iron Boots", armorSlot: 3, def: 2, mat: "iron", stack: 1 },
+  301: { name: "Copper Helmet", armorSlot: 0, def: 2, mat: "copper", durability: 120, stack: 1 },
+  302: { name: "Copper Chestplate", armorSlot: 1, def: 4, mat: "copper", durability: 150, stack: 1 },
+  303: { name: "Copper Leggings", armorSlot: 2, def: 3, mat: "copper", durability: 140, stack: 1 },
+  304: { name: "Copper Boots", armorSlot: 3, def: 1, mat: "copper", durability: 100, stack: 1 },
 
-  321: { name: "Diamond Helmet", armorSlot: 0, def: 3, mat: "diamond", stack: 1 },
-  322: { name: "Diamond Chestplate", armorSlot: 1, def: 8, mat: "diamond", stack: 1 },
-  323: { name: "Diamond Leggings", armorSlot: 2, def: 6, mat: "diamond", stack: 1 },
-  324: { name: "Diamond Boots", armorSlot: 3, def: 3, mat: "diamond", stack: 1 }
+  311: { name: "Iron Helmet", armorSlot: 0, def: 2, mat: "iron", durability: 165, stack: 1 },
+  312: { name: "Iron Chestplate", armorSlot: 1, def: 6, mat: "iron", durability: 240, stack: 1 },
+  313: { name: "Iron Leggings", armorSlot: 2, def: 5, mat: "iron", durability: 225, stack: 1 },
+  314: { name: "Iron Boots", armorSlot: 3, def: 2, mat: "iron", durability: 195, stack: 1 },
+
+  321: { name: "Diamond Helmet", armorSlot: 0, def: 3, mat: "diamond", durability: 363, stack: 1 },
+  322: { name: "Diamond Chestplate", armorSlot: 1, def: 8, mat: "diamond", durability: 528, stack: 1 },
+  323: { name: "Diamond Leggings", armorSlot: 2, def: 6, mat: "diamond", durability: 495, stack: 1 },
+  324: { name: "Diamond Boots", armorSlot: 3, def: 3, mat: "diamond", durability: 429, stack: 1 }
 };
 
-// Procedural 16x16 Pixel-Art Textures
 const TEX = {};
 function makeTex(id, fn) {
   const c = document.createElement("canvas");
@@ -763,7 +785,6 @@ makeTex(5, g => { g.fillStyle = "#3a7d22"; g.fillRect(0,0,16,16); noise(g, ["#2a
 makeTex(6, g => { g.fillStyle = "#b8945f"; g.fillRect(0,0,16,16); g.fillStyle = "#8c6d41"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); g.fillRect(7,0,1,4); g.fillRect(14,4,1,4); g.fillRect(3,8,1,4); g.fillRect(11,12,1,4); });
 makeTex(7, g => { g.fillStyle = "#666"; g.fillRect(0,0,16,16); g.fillStyle = "#8a8a8a"; g.fillRect(1,1,6,5); g.fillRect(8,1,7,4); g.fillRect(1,7,4,5); g.fillRect(6,6,6,6); g.fillRect(13,6,2,6); g.fillRect(1,13,7,2); g.fillRect(9,13,6,2); });
 makeTex(8, g => { g.fillStyle = "#dfd59b"; g.fillRect(0,0,16,16); noise(g, ["#cfc386","#ece4b4","#bfb275"], 50); });
-// Bright vibrant Minecraft blue water!
 makeTex(9, g => {
   g.fillStyle = "#2b7fff"; g.fillRect(0,0,16,16);
   g.fillStyle = "#5ca0ff"; g.fillRect(0,0,16,3);
@@ -790,7 +811,6 @@ makeTex(27, g => { g.fillStyle="#9e7134"; g.fillRect(1,2,14,13); g.strokeStyle="
 makeTex(28, g => { g.fillStyle="#db3226"; g.fillRect(0,0,16,16); g.fillStyle="#fff"; g.fillRect(0,5,16,6); g.fillStyle="#000"; g.fillRect(2,6,3,1); g.fillRect(3,6,1,4); g.fillRect(6,6,1,4); g.fillRect(8,6,1,4); g.fillRect(7,7,1,2); g.fillRect(11,6,3,1); g.fillRect(12,6,1,4); });
 makeTex(29, g => { g.fillStyle="#9c4738"; g.fillRect(0,0,16,16); g.fillStyle="#c7c2b8"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
 
-// Cave Background Wall Textures (unmineable underground scenery!)
 const BG_STONE = document.createElement("canvas");
 BG_STONE.width = 16; BG_STONE.height = 16;
 (() => {
@@ -826,7 +846,6 @@ BG_CRYSTAL.width = 16; BG_CRYSTAL.height = 16;
   g.fillStyle = "#48a9b8"; g.fillRect(4,5,1,2);
 })();
 
-// Items & Materials Textures
 makeTex(100, g => { g.fillStyle="#7a5832"; for(let i=0;i<10;i++) g.fillRect(3+i,12-i,2,2); });
 makeTex(101, g => { g.fillStyle="#b8322c"; g.fillRect(3,4,10,8); g.fillStyle="#f2d5cf"; g.fillRect(4,5,3,2); g.fillRect(9,9,3,2); });
 makeTex(102, g => { g.fillStyle="#eb8f8f"; g.fillRect(3,4,10,8); g.fillStyle="#ffd6d6"; g.fillRect(5,5,6,2); });
@@ -845,6 +864,11 @@ makeTex(120, g => { g.fillStyle="#59a832"; g.fillRect(4,6,2,2); g.fillRect(9,5,2
 makeTex(121, g => { g.fillStyle="#deb83c"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,3,2); });
 makeTex(122, g => { g.fillStyle="#9aa1a6"; g.fillRect(3,4,10,9); g.fillStyle="#444"; g.fillRect(5,4,6,2); });
 makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2b7fff"; g.fillRect(4,5,8,3); });
+
+makeTex(130, g => { g.fillStyle="#6e2d1a"; g.fillRect(3,4,10,8); g.fillStyle="#d99368"; g.fillRect(4,5,3,2); });
+makeTex(131, g => { g.fillStyle="#9c5e48"; g.fillRect(3,4,10,8); g.fillStyle="#e0b4a4"; g.fillRect(5,5,6,2); });
+makeTex(132, g => { g.fillStyle="#6e2d1a"; g.fillRect(4,3,8,10); g.fillStyle="#d99368"; g.fillRect(5,4,2,8); });
+makeTex(133, g => { g.fillStyle="#bd886b"; g.fillRect(4,4,8,8); g.fillStyle="#edd9ce"; g.fillRect(2,9,3,3); });
 
 const TIER_COLS = { 1: "#9e7b47", 2: "#8c8c8c", 3: "#d66936", 4: "#e0e0e0", 5: "#4ee8e0" };
 for (let t = 1; t <= 5; t++) {
@@ -869,66 +893,65 @@ ARMOR_SETS.forEach(s => {
 });
 
 const RECIPES = [
-  { out: 6, count: 4, cat: "blocks", req: { 4: 1 }, desc: "4x Oak Planks (1 Oak Log)" },
-  { out: 100, count: 4, cat: "blocks", req: { 6: 2 }, desc: "4x Sticks (2 Oak Planks)" },
-  { out: 17, count: 1, cat: "blocks", req: { 6: 4 }, desc: "Crafting Table (4 Oak Planks)" },
-  { out: 16, count: 4, cat: "blocks", req: { 110: 1, 100: 1 }, desc: "4x Torches (1 Coal + 1 Stick)" },
-  { out: 18, count: 1, cat: "blocks", req: { 7: 8 }, desc: "Furnace (8 Cobblestone)" },
-  { out: 27, count: 1, cat: "blocks", req: { 6: 8 }, desc: "Chest (8 Oak Planks)" },
-  { out: 19, count: 3, cat: "blocks", req: { 6: 6 }, desc: "3x Oak Doors (6 Oak Planks)" },
-  { out: 109, count: 1, cat: "blocks", req: { 121: 3 }, desc: "Bread (3 Wheat)" },
-  { out: 122, count: 1, cat: "tools", req: { 112: 3 }, desc: "Bucket (3 Iron Ingots)" },
-  { out: 28, count: 1, cat: "blocks", req: { 8: 4, 110: 5 }, desc: "TNT (4 Sand + 5 Coal)" },
-  { out: 29, count: 4, cat: "blocks", req: { 7: 2 }, desc: "4x Bricks (2 Cobblestone)" },
-  { out: 15, count: 4, cat: "blocks", req: { 8: 2 }, desc: "4x Glass (2 Sand)" },
+  { out: 6, count: 4, cat: "blocks", req: { 4: 1 }, size: 2, desc: "4x לוחות עץ (1 עץ גזע)" },
+  { out: 100, count: 4, cat: "blocks", req: { 6: 2 }, size: 2, desc: "4x מקלות (2 לוחות עץ)" },
+  { out: 17, count: 1, cat: "blocks", req: { 6: 4 }, size: 2, desc: "שולחן עבודה / Crafting Table (4 לוחות עץ)" },
+  { out: 16, count: 4, cat: "blocks", req: { 110: 1, 100: 1 }, size: 2, desc: "4x לפידים (1 פחם + 1 מקל)" },
+  { out: 18, count: 1, cat: "blocks", req: { 7: 8 }, size: 3, desc: "תנור / Furnace (8 אבנים משתלבות)" },
+  { out: 27, count: 1, cat: "blocks", req: { 6: 8 }, size: 3, desc: "ארגז / Chest (8 לוחות עץ)" },
+  { out: 19, count: 3, cat: "blocks", req: { 6: 6 }, size: 3, desc: "3x דלתות עץ (6 לוחות עץ)" },
+  { out: 109, count: 1, cat: "blocks", req: { 121: 3 }, size: 3, desc: "לחם (3 חיטים)" },
+  { out: 122, count: 1, cat: "tools", req: { 112: 3 }, size: 3, desc: "דלי ריק (3 מטליות ברזל)" },
+  { out: 28, count: 1, cat: "blocks", req: { 8: 4, 110: 5 }, size: 3, desc: "TNT (4 חול + 5 פחם)" },
+  { out: 29, count: 4, cat: "blocks", req: { 7: 2 }, size: 2, desc: "4x לבנים (2 אבנים משתלבות)" },
+  { out: 15, count: 4, cat: "blocks", req: { 8: 2 }, size: 2, desc: "4x זכוכית (2 חול)" },
 
-  { out: 201, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, desc: "Wooden Pickaxe (3 Planks + 2 Sticks)" },
-  { out: 211, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, desc: "Wooden Axe (3 Planks + 2 Sticks)" },
-  { out: 221, count: 1, cat: "tools", req: { 6: 1, 100: 2 }, desc: "Wooden Shovel (1 Plank + 2 Sticks)" },
-  { out: 231, count: 1, cat: "tools", req: { 6: 2, 100: 2 }, desc: "Wooden Hoe (2 Planks + 2 Sticks)" },
-  { out: 241, count: 1, cat: "tools", req: { 6: 2, 100: 1 }, desc: "Wooden Sword (2 Planks + 1 Stick)" },
+  { out: 201, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, size: 2, desc: "מכוש עץ (3 לוחות + 2 מקלות)" },
+  { out: 211, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, size: 2, desc: "גרזן עץ (3 לוחות + 2 מקלות)" },
+  { out: 221, count: 1, cat: "tools", req: { 6: 1, 100: 2 }, size: 2, desc: "את חפירה עץ (1 לוח + 2 מקלות)" },
+  { out: 231, count: 1, cat: "tools", req: { 6: 2, 100: 2 }, size: 2, desc: "מעדר עץ (2 לוחות + 2 מקלות)" },
+  { out: 241, count: 1, cat: "tools", req: { 6: 2, 100: 1 }, size: 2, desc: "חרב עץ (2 לוחות + 1 מקל)" },
 
-  { out: 202, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, desc: "Stone Pickaxe (3 Cobblestone + 2 Sticks)" },
-  { out: 212, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, desc: "Stone Axe (3 Cobblestone + 2 Sticks)" },
-  { out: 222, count: 1, cat: "tools", req: { 7: 1, 100: 2 }, desc: "Stone Shovel (1 Cobblestone + 2 Sticks)" },
-  { out: 232, count: 1, cat: "tools", req: { 7: 2, 100: 2 }, desc: "Stone Hoe (2 Cobblestone + 2 Sticks)" },
-  { out: 242, count: 1, cat: "tools", req: { 7: 2, 100: 1 }, desc: "Stone Sword (2 Cobblestone + 1 Stick)" },
+  { out: 202, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, size: 3, desc: "מכוש אבן (3 אבנים + 2 מקלות)" },
+  { out: 212, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, size: 3, desc: "גרזן אבן (3 אבנים + 2 מקלות)" },
+  { out: 222, count: 1, cat: "tools", req: { 7: 1, 100: 2 }, size: 3, desc: "את חפירה אבן (1 אבן + 2 מקלות)" },
+  { out: 232, count: 1, cat: "tools", req: { 7: 2, 100: 2 }, size: 3, desc: "מעדר אבן (2 אבנים + 2 מקלות)" },
+  { out: 242, count: 1, cat: "tools", req: { 7: 2, 100: 1 }, size: 3, desc: "חרב אבן (2 אבנים + 1 מקל)" },
 
-  { out: 203, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, desc: "Copper Pickaxe (3 Copper + 2 Sticks)" },
-  { out: 213, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, desc: "Copper Axe (3 Copper + 2 Sticks)" },
-  { out: 223, count: 1, cat: "tools", req: { 111: 1, 100: 2 }, desc: "Copper Shovel (1 Copper + 2 Sticks)" },
-  { out: 233, count: 1, cat: "tools", req: { 111: 2, 100: 2 }, desc: "Copper Hoe (2 Copper + 2 Sticks)" },
-  { out: 243, count: 1, cat: "tools", req: { 111: 2, 100: 1 }, desc: "Copper Sword (2 Copper + 1 Stick)" },
+  { out: 203, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, size: 3, desc: "מכוש נחושת (3 נחושת + 2 מקלות)" },
+  { out: 213, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, size: 3, desc: "גרזן נחושת (3 נחושת + 2 מקלות)" },
+  { out: 223, count: 1, cat: "tools", req: { 111: 1, 100: 2 }, size: 3, desc: "את חפירה נחושת (1 נחושת + 2 מקלות)" },
+  { out: 233, count: 1, cat: "tools", req: { 111: 2, 100: 2 }, size: 3, desc: "מעדר נחושת (2 נחושת + 2 מקלות)" },
+  { out: 243, count: 1, cat: "tools", req: { 111: 2, 100: 1 }, size: 3, desc: "חרב נחושת (2 נחושת + 1 מקל)" },
 
-  { out: 204, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, desc: "Iron Pickaxe (3 Iron + 2 Sticks)" },
-  { out: 214, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, desc: "Iron Axe (3 Iron + 2 Sticks)" },
-  { out: 224, count: 1, cat: "tools", req: { 112: 1, 100: 2 }, desc: "Iron Shovel (1 Iron + 2 Sticks)" },
-  { out: 234, count: 1, cat: "tools", req: { 112: 2, 100: 2 }, desc: "Iron Hoe (2 Iron + 2 Sticks)" },
-  { out: 244, count: 1, cat: "tools", req: { 112: 2, 100: 1 }, desc: "Iron Sword (2 Iron + 1 Stick)" },
+  { out: 204, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, size: 3, desc: "מכוש ברזל (3 ברזל + 2 מקלות)" },
+  { out: 214, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, size: 3, desc: "גרזן ברזל (3 ברזל + 2 מקלות)" },
+  { out: 224, count: 1, cat: "tools", req: { 112: 1, 100: 2 }, size: 3, desc: "את חפירה ברזל (1 ברזל + 2 מקלות)" },
+  { out: 234, count: 1, cat: "tools", req: { 112: 2, 100: 2 }, size: 3, desc: "מעדר ברזל (2 ברזל + 2 מקלות)" },
+  { out: 244, count: 1, cat: "tools", req: { 112: 2, 100: 1 }, size: 3, desc: "חרב ברזל (2 ברזל + 1 מקל)" },
 
-  { out: 205, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, desc: "Diamond Pickaxe (3 Diamonds + 2 Sticks)" },
-  { out: 215, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, desc: "Diamond Axe (3 Diamonds + 2 Sticks)" },
-  { out: 225, count: 1, cat: "tools", req: { 113: 1, 100: 2 }, desc: "Diamond Shovel (1 Diamond + 2 Sticks)" },
-  { out: 235, count: 1, cat: "tools", req: { 113: 2, 100: 2 }, desc: "Diamond Hoe (2 Diamonds + 2 Sticks)" },
-  { out: 245, count: 1, cat: "tools", req: { 113: 2, 100: 1 }, desc: "Diamond Sword (2 Diamonds + 1 Stick)" },
+  { out: 205, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, size: 3, desc: "מכוש יהלום (3 יהלומים + 2 מקלות)" },
+  { out: 215, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, size: 3, desc: "גרזן יהלום (3 יהלומים + 2 מקלות)" },
+  { out: 225, count: 1, cat: "tools", req: { 113: 1, 100: 2 }, size: 3, desc: "את חפירה יהלום (1 יהלום + 2 מקלות)" },
+  { out: 235, count: 1, cat: "tools", req: { 113: 2, 100: 2 }, size: 3, desc: "מעדר יהלום (2 יהלומים + 2 מקלות)" },
+  { out: 245, count: 1, cat: "tools", req: { 113: 2, 100: 1 }, size: 3, desc: "חרב יהלום (2 יהלומים + 1 מקל)" },
 
-  { out: 301, count: 1, cat: "armor", req: { 111: 5 }, desc: "Copper Helmet (5 Copper)" },
-  { out: 302, count: 1, cat: "armor", req: { 111: 8 }, desc: "Copper Chestplate (8 Copper)" },
-  { out: 303, count: 1, cat: "armor", req: { 111: 7 }, desc: "Copper Leggings (7 Copper)" },
-  { out: 304, count: 1, cat: "armor", req: { 111: 4 }, desc: "Copper Boots (4 Copper)" },
+  { out: 301, count: 1, cat: "armor", req: { 111: 5 }, size: 3, desc: "קסדת נחושת (5 נחושת)" },
+  { out: 302, count: 1, cat: "armor", req: { 111: 8 }, size: 3, desc: "שריון גוף נחושת (8 נחושת)" },
+  { out: 303, count: 1, cat: "armor", req: { 111: 7 }, size: 3, desc: "מכנסי נחושת (7 נחושת)" },
+  { out: 304, count: 1, cat: "armor", req: { 111: 4 }, size: 3, desc: "מגפי נחושת (4 נחושת)" },
 
-  { out: 311, count: 1, cat: "armor", req: { 112: 5 }, desc: "Iron Helmet (5 Iron)" },
-  { out: 312, count: 1, cat: "armor", req: { 112: 8 }, desc: "Iron Chestplate (8 Iron)" },
-  { out: 313, count: 1, cat: "armor", req: { 112: 7 }, desc: "Iron Leggings (7 Iron)" },
-  { out: 314, count: 1, cat: "armor", req: { 112: 4 }, desc: "Iron Boots (4 Iron)" },
+  { out: 311, count: 1, cat: "armor", req: { 112: 5 }, size: 3, desc: "קסדת ברזל (5 ברזל)" },
+  { out: 312, count: 1, cat: "armor", req: { 112: 8 }, size: 3, desc: "שריון גוף ברזל (8 ברזל)" },
+  { out: 313, count: 1, cat: "armor", req: { 112: 7 }, size: 3, desc: "מכנסי ברזל (7 ברזל)" },
+  { out: 314, count: 1, cat: "armor", req: { 112: 4 }, size: 3, desc: "מגפי ברזל (4 ברזל)" },
 
-  { out: 321, count: 1, cat: "armor", req: { 113: 5 }, desc: "Diamond Helmet (5 Diamonds)" },
-  { out: 322, count: 1, cat: "armor", req: { 113: 8 }, desc: "Diamond Chestplate (8 Diamonds)" },
-  { out: 323, count: 1, cat: "armor", req: { 113: 7 }, desc: "Diamond Leggings (7 Diamonds)" },
-  { out: 324, count: 1, cat: "armor", req: { 113: 4 }, desc: "Diamond Boots (4 Diamonds)" }
+  { out: 321, count: 1, cat: "armor", req: { 113: 5 }, size: 3, desc: "קסדת יהלום (5 יהלומים)" },
+  { out: 322, count: 1, cat: "armor", req: { 113: 8 }, size: 3, desc: "שריון גוף יהלום (8 יהלומים)" },
+  { out: 323, count: 1, cat: "armor", req: { 113: 7 }, size: 3, desc: "מכנסי יהלום (7 יהלומים)" },
+  { out: 324, count: 1, cat: "armor", req: { 113: 4 }, size: 3, desc: "מגפי יהלום (4 יהלומים)" }
 ];
 
-// Game State
 let ws = null;
 let myId = null;
 let world = [];
@@ -969,28 +992,55 @@ document.querySelectorAll(".skin-btn").forEach(btn => {
     selectedSkin = parseInt(btn.dataset.skin);
   });
 });
-document.getElementById("join-btn").addEventListener("click", connectServer);
-document.getElementById("player-name").addEventListener("keydown", e => { if (e.key === "Enter") connectServer(); });
+document.getElementById("join-btn").addEventListener("click", tryAuthAndJoin);
+document.getElementById("player-name").addEventListener("keydown", e => { if (e.key === "Enter") tryAuthAndJoin(); });
+document.getElementById("player-password").addEventListener("keydown", e => { if (e.key === "Enter") tryAuthAndJoin(); });
 
-function connectServer() {
-  const name = document.getElementById("player-name").value.trim() || "Steve";
+function tryAuthAndJoin() {
+  const name = document.getElementById("player-name").value.trim();
+  const password = document.getElementById("player-password").value;
+  const msgEl = document.getElementById("auth-msg");
+
+  if (!name) {
+    msgEl.textContent = "אנא הכנס שם משתמש חוקי!";
+    return;
+  }
+  msgEl.textContent = "מתחבר לשרת...";
+
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   ws = new WebSocket(`${proto}//${location.host}/ws`);
 
-  ws.onopen = () => ws.send(JSON.stringify({ type: "join", name, skin: selectedSkin }));
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: "auth", name, password, skin: selectedSkin }));
+  };
+
   ws.onmessage = e => {
     const msg = JSON.parse(e.data);
-    if (msg.type === "init") {
+    if (msg.type === "auth_error") {
+      msgEl.textContent = msg.msg;
+      try { ws.close(); } catch(err){}
+    } else if (msg.type === "auth_ok") {
+      ws.send(JSON.stringify({ type: "join" }));
+    } else if (msg.type === "init") {
       myId = msg.id;
       world = msg.world;
       heights = msg.heights || [];
       players = msg.players;
       entities = msg.entities || [];
-      me.x = msg.spawn.x;
-      me.y = msg.spawn.y;
+      
+      if (msg.saved_inv) {
+        for(let i=0; i<36; i++) inv[i] = msg.saved_inv[i];
+      }
+      if (msg.saved_armor) {
+        for(let i=0; i<4; i++) armorSlots[i] = msg.saved_armor[i];
+      }
+
       me.spawnX = msg.spawn.x;
       me.spawnY = msg.spawn.y;
+      me.x = me.spawnX;
+      me.y = me.spawnY;
       me.fallStartY = me.y;
+
       document.getElementById("join-screen").style.display = "none";
       document.getElementById("hud").style.display = "block";
       renderHotbar();
@@ -998,13 +1048,13 @@ function connectServer() {
       updatePlayerList();
     } else if (msg.type === "player_join") {
       players[msg.player.id] = msg.player;
-      addChat("Server", `${msg.player.name} joined the world`);
+      addChat("שרת", `${msg.player.name} הצטרף לעולם`);
       updatePlayerList();
     } else if (msg.type === "player_move") {
       if (msg.player.id !== myId) players[msg.player.id] = msg.player;
     } else if (msg.type === "player_leave") {
       if (players[msg.id]) {
-        addChat("Server", `${players[msg.id].name} left`);
+        addChat("שרת", `${players[msg.id].name} עזב`);
         delete players[msg.id];
         updatePlayerList();
       }
@@ -1034,11 +1084,23 @@ function addChat(sender, text) {
 function updatePlayerList() {
   const list = Object.values(players);
   document.getElementById("online-count").textContent = list.length;
-  document.getElementById("player-list").innerHTML = "<b>Players:</b><br>" + list.map(p => "• " + p.name).join("<br>");
+  document.getElementById("player-list").innerHTML = "<b>שחקנים מחוברים:</b><br>" + list.map(p => "• " + p.name).join("<br>");
 }
 
 function getArmorDefense() {
   return armorSlots.reduce((sum, s) => sum + (s && ITEMS[s.id]?.def ? ITEMS[s.id].def : 0), 0);
+}
+
+function saveGameState() {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({
+      type: "save_state",
+      inv: inv,
+      armor: armorSlots,
+      x: me.x,
+      y: me.y
+    }));
+  }
 }
 
 function takeDamage(rawDmg) {
@@ -1047,14 +1109,19 @@ function takeDamage(rawDmg) {
   me.hp = Math.max(0, me.hp - reduced);
   renderStatusBars();
   if (me.hp <= 0) {
-    addChat("Death", "You died! Respawning at spawn...");
+    addChat("מוות", "הפסדת את כל החפצים בתיקך וחידשת הופעה בנקודת הספאון!");
     me.hp = 20;
     me.hunger = 20;
     me.x = me.spawnX;
     me.y = me.spawnY;
     me.vx = 0; me.vy = 0;
     me.fallStartY = me.y;
+    for(let i=0; i<36; i++) inv[i] = null;
+    for(let i=0; i<4; i++) armorSlots[i] = null;
+    saveGameState();
+    renderHotbar();
     renderStatusBars();
+    if (invOpen) renderInventoryUI();
   }
 }
 
@@ -1065,16 +1132,16 @@ function renderStatusBars() {
   hb.innerHTML = ""; fb.innerHTML = ""; ab.innerHTML = "";
 
   for (let i = 0; i < 10; i++) {
+    const f = document.createElement("span");
+    f.textContent = (i * 2 < me.hunger) ? "🍗" : "🦴";
+    f.style.fontSize = "14px";
+    fb.appendChild(f);
+
     const h = document.createElement("span");
     const hpVal = me.hp - i * 2;
     h.textContent = hpVal >= 2 ? "❤️" : (hpVal === 1 ? "💔" : "🖤");
     h.style.fontSize = "14px";
     hb.appendChild(h);
-
-    const f = document.createElement("span");
-    f.textContent = (i * 2 < me.hunger) ? "🍗" : "🦴";
-    f.style.fontSize = "14px";
-    fb.appendChild(f);
   }
 
   const def = getArmorDefense();
@@ -1097,11 +1164,27 @@ function makeSlotIcon(item) {
     ig.imageSmoothingEnabled = false;
     ig.drawImage(TEX[item.id], 0, 0, 28, 28);
     wrap.appendChild(icon);
+    
     if (item.count > 1) {
       const cnt = document.createElement("span");
       cnt.className = "slot-count";
       cnt.textContent = item.count;
       wrap.appendChild(cnt);
+    }
+
+    const itemDef = ITEMS[item.id];
+    const maxDur = itemDef?.durability;
+    if (maxDur !== undefined) {
+      const curDur = item.durability !== undefined ? item.durability : maxDur;
+      const pct = Math.max(0, Math.min(100, (curDur / maxDur) * 100));
+      const durBar = document.createElement("div");
+      durBar.className = "slot-durability";
+      const durFill = document.createElement("div");
+      durFill.className = "slot-durability-fill";
+      durFill.style.width = pct + "%";
+      if (pct < 30) durFill.style.backgroundColor = "#ff4444";
+      durBar.appendChild(durFill);
+      wrap.appendChild(durBar);
     }
   }
   return wrap;
@@ -1123,13 +1206,32 @@ function renderHotbar() {
 
 function giveItem(id, amount) {
   if (!id || !ITEMS[id]) return;
-  const maxS = ITEMS[id].stack || 64;
+  const itemDef = ITEMS[id];
+  const maxS = itemDef.stack || 64;
+  
+  if (itemDef.durability !== undefined) {
+    for(let k=0; k<amount; k++) {
+      let placed = false;
+      for (let i = 0; i < 36; i++) {
+        if (!inv[i]) {
+          inv[i] = { id, count: 1, durability: itemDef.durability };
+          placed = true;
+          break;
+        }
+      }
+    }
+    renderHotbar();
+    if (invOpen) renderInventoryUI();
+    saveGameState();
+    return;
+  }
+
   for (let i = 0; i < 36; i++) {
     if (inv[i] && inv[i].id === id && inv[i].count < maxS) {
       const add = Math.min(maxS - inv[i].count, amount);
       inv[i].count += add;
       amount -= add;
-      if (amount <= 0) { renderHotbar(); if (invOpen) renderInventoryUI(); return; }
+      if (amount <= 0) { renderHotbar(); if (invOpen) renderInventoryUI(); saveGameState(); return; }
     }
   }
   for (let i = 0; i < 36; i++) {
@@ -1142,6 +1244,7 @@ function giveItem(id, amount) {
   }
   renderHotbar();
   if (invOpen) renderInventoryUI();
+  saveGameState();
 }
 
 function countTotalItem(id) {
@@ -1171,6 +1274,7 @@ function consumeTotalItem(id, needed) {
 }
 
 function canCraftRecipe(r) {
+  if (r.size === 3 && craftSize < 3) return false;
   for (const [idStr, reqCnt] of Object.entries(r.req)) {
     if (countTotalItem(parseInt(idStr)) < reqCnt) return false;
   }
@@ -1183,6 +1287,7 @@ function matchManualCraftGrid() {
   const keys = Object.keys(counts);
   if (keys.length === 0) return null;
   for (const r of RECIPES) {
+    if (r.size === 3 && craftSize < 3) continue;
     const rKeys = Object.keys(r.req);
     if (rKeys.length !== keys.length) continue;
     let ok = true;
@@ -1199,7 +1304,7 @@ function openInventory(size = 2) {
   invOpen = true;
   document.getElementById("inv-overlay").style.display = "flex";
   document.getElementById("recipe-book-panel").style.display = bookOpen ? "flex" : "none";
-  document.getElementById("craft-title").textContent = size === 3 ? "Crafting Table (3x3)" : "Crafting (2x2)";
+  document.getElementById("craft-title").textContent = size === 3 ? "שולחן עבודה (3x3)" : "יצירה מהירה (2x2)";
   renderInventoryUI();
 }
 
@@ -1212,6 +1317,7 @@ function closeInventory() {
   document.getElementById("inv-overlay").style.display = "none";
   renderHotbar();
   renderStatusBars();
+  saveGameState();
 }
 
 document.getElementById("toggle-book-btn").addEventListener("click", () => {
@@ -1234,7 +1340,7 @@ function handleSlotClick(arr, idx, isRight, armorFilter = -1) {
     if (!cur) return;
     if (isRight && cur.count > 1) {
       const half = Math.ceil(cur.count / 2);
-      cursorItem = { id: cur.id, count: half };
+      cursorItem = { id: cur.id, count: half, durability: cur.durability };
       cur.count -= half;
     } else {
       cursorItem = cur;
@@ -1244,14 +1350,14 @@ function handleSlotClick(arr, idx, isRight, armorFilter = -1) {
     if (armorFilter !== -1 && ITEMS[cursorItem.id]?.armorSlot !== armorFilter) return;
     if (!cur) {
       if (isRight) {
-        arr[idx] = { id: cursorItem.id, count: 1 };
+        arr[idx] = { id: cursorItem.id, count: 1, durability: cursorItem.durability };
         cursorItem.count--;
         if (cursorItem.count <= 0) cursorItem = null;
       } else {
         arr[idx] = cursorItem;
         cursorItem = null;
       }
-    } else if (cur.id === cursorItem.id) {
+    } else if (cur.id === cursorItem.id && cur.durability === cursorItem.durability) {
       const maxS = ITEMS[cur.id].stack || 64;
       const move = isRight ? 1 : Math.min(maxS - cur.count, cursorItem.count);
       cur.count += move;
@@ -1265,6 +1371,7 @@ function handleSlotClick(arr, idx, isRight, armorFilter = -1) {
   renderInventoryUI();
   renderHotbar();
   renderStatusBars();
+  saveGameState();
 }
 
 function renderRecipeBook() {
@@ -1272,6 +1379,7 @@ function renderRecipeBook() {
   grid.innerHTML = "";
   RECIPES.forEach(r => {
     if (bookCat !== "all" && r.cat !== bookCat) return;
+    if (r.size === 3 && craftSize < 3) return;
     const ready = canCraftRecipe(r);
     const cell = document.createElement("div");
     cell.className = "rb-item" + (ready ? " craftable" : "");
@@ -1296,7 +1404,7 @@ function renderRecipeBook() {
         renderInventoryUI();
       } else {
         document.getElementById("rb-tooltip").innerHTML =
-          `<span style="color:#ff7b7b">Missing materials:</span> ${r.desc}`;
+          `<span style="color:#ff7b7b">חסרים חומרים או דורש שולחן עבודה 3x3:</span> ${r.desc}`;
       }
     };
     grid.appendChild(cell);
@@ -1374,7 +1482,6 @@ function renderInventoryUI() {
   }
 }
 
-// Controls — using e.code so E / T / R work even when keyboard layout is Hebrew!
 const keys = {};
 let mouse = { x: 0, y: 0, left: false, right: false };
 let mining = { bx: -1, by: -1, progress: 0 };
@@ -1472,7 +1579,8 @@ function getTargetBlock() {
 
 function tryAttackTarget() {
   const { wx, wy } = getTargetBlock();
-  const held = inv[selectedSlot] ? ITEMS[inv[selectedSlot].id] : null;
+  const curItem = inv[selectedSlot];
+  const held = curItem ? ITEMS[curItem.id] : null;
   const dmg = held?.dmg || 2;
 
   for (const ent of entities) {
@@ -1480,6 +1588,7 @@ function tryAttackTarget() {
     if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
       ent.hurt_cd = 0.45;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_entity", eid: ent.id, dmg }));
+      damageSelectedItem();
       return;
     }
   }
@@ -1488,8 +1597,25 @@ function tryAttackTarget() {
     const p = players[pid];
     if (Math.hypot(p.x - wx, (p.y - 0.9) - wy) < 1.1 && Math.hypot(p.x - me.x, p.y - me.y) < 4.5) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_player", target_id: pid, dmg }));
+      damageSelectedItem();
       return;
     }
+  }
+}
+
+function damageSelectedItem() {
+  const cur = inv[selectedSlot];
+  if (!cur) return;
+  const itemDef = ITEMS[cur.id];
+  if (itemDef?.durability !== undefined) {
+    if (cur.durability === undefined) cur.durability = itemDef.durability;
+    cur.durability -= 1;
+    if (cur.durability <= 0) {
+      inv[selectedSlot] = null;
+      addChat("מערכת", `החפץ ${itemDef.name} שלך נשבר!`);
+    }
+    renderHotbar();
+    saveGameState();
   }
 }
 
@@ -1505,6 +1631,7 @@ function tryRightClickAction() {
     if (cur.count <= 0) inv[selectedSlot] = null;
     renderHotbar();
     renderStatusBars();
+    saveGameState();
     return;
   }
 
@@ -1515,6 +1642,7 @@ function tryRightClickAction() {
     inv[selectedSlot] = prev;
     renderHotbar();
     renderStatusBars();
+    saveGameState();
     return;
   }
 
@@ -1525,6 +1653,21 @@ function tryRightClickAction() {
     openInventory(3);
     return;
   }
+  if (targetBlock === 18) {
+    if (curInfo?.cookResult) {
+      const cookedId = curInfo.cookResult;
+      cur.count--;
+      if (cur.count <= 0) inv[selectedSlot] = null;
+      giveItem(cookedId, 1);
+      me.swing = 1.0;
+      addChat("תנור", "אוכל בושל בהצלחה בתנור!");
+      return;
+    } else {
+      addChat("תנור", "ניתן לבשל אך ורק אוכל גולמי (כמו בשר נא) בתוך התנור!");
+      return;
+    }
+  }
+
   if (targetBlock === 19 || targetBlock === 20) {
     const newVal = targetBlock === 19 ? 20 : 19;
     world[by][bx] = newVal;
@@ -1537,6 +1680,7 @@ function tryRightClickAction() {
     world[by][bx] = 0;
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 0 }));
     renderHotbar();
+    saveGameState();
     return;
   }
   if (cur && cur.id === 123 && (targetBlock === 0 || targetBlock === 21)) {
@@ -1544,12 +1688,14 @@ function tryRightClickAction() {
     world[by][bx] = 9;
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 9 }));
     renderHotbar();
+    saveGameState();
     return;
   }
 
   if (curInfo?.toolType === "hoe" && (targetBlock === 1 || targetBlock === 2) && world[by - 1]?.[bx] === 0) {
     world[by][bx] = 22;
     me.swing = 1.0;
+    damageSelectedItem();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 22 }));
     return;
   }
@@ -1560,6 +1706,7 @@ function tryRightClickAction() {
     if (cur.count <= 0) inv[selectedSlot] = null;
     me.swing = 1.0;
     renderHotbar();
+    saveGameState();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by - 1, val: 24 }));
     return;
   }
@@ -1576,21 +1723,26 @@ function tryRightClickAction() {
     cur.count--;
     if (cur.count <= 0) inv[selectedSlot] = null;
     renderHotbar();
+    saveGameState();
   }
 }
 
 let lastNetSend = 0;
 function update(dt) {
   if (!myId || !world.length) return;
-  // Realistic slow Minecraft day/night cycle (~10 minutes full cycle)
   worldTime = (worldTime + dt * 0.0017) % 1;
 
   me.hungerTick += dt;
   if (me.hungerTick > 25) {
     me.hungerTick = 0;
-    if (me.hunger > 0) me.hunger--;
-    else if (me.hp > 2) takeDamage(1);
-    if (me.hunger >= 18 && me.hp < 20) me.hp = Math.min(20, me.hp + 1);
+    if (me.hunger > 0) {
+      me.hunger--;
+    } else if (me.hp > 2) {
+      takeDamage(1);
+    }
+    if (me.hunger >= 20 && me.hp < 20) {
+      me.hp = Math.min(20, me.hp + 1);
+    }
     renderStatusBars();
   }
 
@@ -1654,7 +1806,8 @@ function update(dt) {
       if (mining.bx !== bx || mining.by !== by) {
         mining.bx = bx; mining.by = by; mining.progress = 0;
       }
-      const held = inv[selectedSlot] ? ITEMS[inv[selectedSlot].id] : null;
+      const curItem = inv[selectedSlot];
+      const held = curItem ? ITEMS[curItem.id] : null;
       let speedMult = 1.0;
       if (held && bInfo.tool && held.toolType === bInfo.tool) {
         speedMult = held.speed || 2.0;
@@ -1674,6 +1827,7 @@ function update(dt) {
             if (bInfo.bonusSeed) giveItem(120, randomInt(1, 2));
           }
         }
+        damageSelectedItem();
         mining.progress = 0;
       }
     } else {
@@ -1683,7 +1837,7 @@ function update(dt) {
 
   if (me.swing > 0) me.swing = Math.max(0, me.swing - dt * 4);
   document.getElementById("coords").textContent = `${Math.floor(me.x)}, ${WORLD_H - Math.floor(me.y)}`;
-  document.getElementById("time-label").textContent = worldTime < 0.65 ? "Day" : "Night";
+  document.getElementById("time-label").textContent = worldTime < 0.65 ? "יום" : "לילה";
 
   const now = performance.now();
   if (ws && ws.readyState === 1 && now - lastNetSend > 45) {
@@ -1845,7 +1999,6 @@ function drawAnimal(ent) {
     ctx.fillStyle = "#5c3519"; ctx.fillRect(-16, -14, 6, 14); ctx.fillRect(12, -14, 6, 14);
   }
 
-  // Red flash when hurt
   if (ent.hurt_cd > 0) {
     ctx.fillStyle = "rgba(255, 40, 40, 0.45)";
     ctx.fillRect(-20, -46, 42, 46);
@@ -1892,7 +2045,6 @@ function render() {
       const id = world[y][x];
       const surfY = heights[x] ?? 46;
 
-      // Draw unmineable cave background wall only underground below surface!
       if (y > surfY + 2 && (id === 0 || id === 16 || id === 20 || id === 21 || id === 24 || id === 25 || id === 26)) {
         ctx.drawImage(getCaveWallTexture(x, y), x * TILE, y * TILE, TILE, TILE);
       }
