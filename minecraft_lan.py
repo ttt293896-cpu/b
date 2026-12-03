@@ -33,12 +33,12 @@ SPAWN_X = WORLD_W // 2
 # 18: Furnace
 # 19: Oak Door (closed)
 # 20: Oak Door (open)
-# 21: Tall Grass (drops wheat seeds)
+# 21: Tall Grass
 # 22: Farmland (dry)
 # 23: Farmland (wet)
 # 24: Wheat Stage 1
 # 25: Wheat Stage 2
-# 26: Wheat Stage 3 (mature)
+# 26: Wheat Stage 3
 # 27: Chest
 # 28: TNT
 # 29: Bricks
@@ -67,13 +67,13 @@ def generate_world():
             elif y > surf + 4:
                 r = random.random()
                 if y > 102 and r < 0.014:
-                    world[y][x] = 13  # Diamond Ore (deepest)
+                    world[y][x] = 13  # Diamond Ore
                 elif y > 78 and r < 0.026:
-                    world[y][x] = 12  # Iron Ore (deep)
+                    world[y][x] = 12  # Iron Ore
                 elif y > 58 and r < 0.036:
-                    world[y][x] = 11  # Copper Ore (medium depth)
+                    world[y][x] = 11  # Copper Ore
                 elif y > 50 and r < 0.048:
-                    world[y][x] = 10  # Coal Ore (upper stone)
+                    world[y][x] = 10  # Coal Ore
                 else:
                     world[y][x] = 3   # Stone
             elif y > surf:
@@ -87,17 +87,17 @@ def generate_world():
                 if y > 53:
                     world[y][x] = 9  # Water
 
-    # Carve underground caves
+    # Carve underground caves (deep enough not to expose dark wall under shallow beach water)
     for _ in range(42):
         cx = random.randint(15, WORLD_W - 15)
-        cy = random.randint(60, WORLD_H - 12)
+        cy = random.randint(64, WORLD_H - 12)
         length = random.randint(16, 44)
         for _ in range(length):
             for dy in range(-2, 3):
                 for dx in range(-2, 3):
                     if dx * dx + dy * dy <= 5:
                         nx, ny = cx + dx, cy + dy
-                        if 5 <= nx < WORLD_W - 5 and 54 <= ny < WORLD_H - 3:
+                        if 5 <= nx < WORLD_W - 5 and 60 <= ny < WORLD_H - 3:
                             world[ny][nx] = 0
             cx += random.choice([-1, 0, 1])
             cy += random.choice([-1, 0, 1])
@@ -126,31 +126,12 @@ def generate_world():
                 world[surf - 1][x] = 21  # Tall Grass
         x += 1
 
-    return world, heights, heights[SPAWN_X] - 3
+    return world, heights, heights[SPAWN_X]
 
 WORLD, HEIGHTS, SPAWN_Y = generate_world()
 PLAYERS = {}
 SOCKETS = set()
-
-# Server-side animals & hostile night mobs
-ENTITIES = []
-ANIMAL_TYPES = ["sheep", "cow", "horse", "chicken", "pig"]
-for i in range(28):
-    ax = random.randint(18, WORLD_W - 18)
-    ay = float(HEIGHTS[ax] - 2)
-    atype = ANIMAL_TYPES[i % len(ANIMAL_TYPES)]
-    ENTITIES.append({
-        "id": f"mob_{i}",
-        "type": atype,
-        "x": float(ax),
-        "y": ay,
-        "vx": 0.0,
-        "vy": 0.0,
-        "dir": random.choice([-1, 1]),
-        "hp": 10 if atype != "chicken" else 4,
-        "max_hp": 10 if atype != "chicken" else 4,
-        "timer": random.uniform(0.5, 3.0)
-    })
+SIM_TASK = None
 
 def is_solid_srv(bx, by):
     if bx < 0 or bx >= WORLD_W or by < 0 or by >= WORLD_H:
@@ -158,10 +139,40 @@ def is_solid_srv(bx, by):
     b = WORLD[by][bx]
     return b not in (0, 9, 16, 20, 21, 24, 25, 26)
 
+def find_safe_ground_y(x_int, start_y=25):
+    for y in range(max(1, start_y), WORLD_H - 1):
+        if is_solid_srv(x_int, y):
+            return float(y)
+    return float(HEIGHTS[x_int])
+
+# Server-side animals spawned directly on solid ground
+ENTITIES = []
+ANIMAL_TYPES = ["sheep", "cow", "horse", "chicken", "pig"]
+for i in range(28):
+    ax = random.randint(18, WORLD_W - 18)
+    # Avoid spawning in deep water
+    while WORLD[HEIGHTS[ax]][ax] == 9:
+        ax = random.randint(18, WORLD_W - 18)
+    ay = find_safe_ground_y(ax, HEIGHTS[ax] - 2)
+    atype = ANIMAL_TYPES[i % len(ANIMAL_TYPES)]
+    ENTITIES.append({
+        "id": f"mob_{i}",
+        "type": atype,
+        "x": float(ax) + 0.5,
+        "y": ay,
+        "vx": 0.0,
+        "vy": 0.0,
+        "dir": random.choice([-1, 1]),
+        "hp": 10 if atype != "chicken" else 4,
+        "max_hp": 10 if atype != "chicken" else 4,
+        "hurt_cd": 0.0,
+        "timer": random.uniform(0.4, 2.5)
+    })
+
 async def broadcast(msg_dict, exclude=None):
     data = json.dumps(msg_dict)
     dead = []
-    for ws in SOCKETS:
+    for ws in list(SOCKETS):
         if ws is exclude:
             continue
         try:
@@ -171,17 +182,34 @@ async def broadcast(msg_dict, exclude=None):
     for ws in dead:
         SOCKETS.discard(ws)
 
+async def apply_sand_gravity_around(bx, by):
+    # Check column upward from (bx, by) so stacked sand blocks fall cleanly
+    for x in range(max(1, bx - 1), min(WORLD_W - 1, bx + 2)):
+        for y in range(min(WORLD_H - 3, by + 1), 1, -1):
+            if WORLD[y][x] == 8:  # Sand
+                dest_y = y
+                while dest_y + 1 < WORLD_H - 1 and WORLD[dest_y + 1][x] in (0, 9, 21):
+                    dest_y += 1
+                if dest_y != y:
+                    WORLD[y][x] = 0
+                    WORLD[dest_y][x] = 8
+                    await broadcast({"type": "block_update", "x": x, "y": y, "val": 0})
+                    await broadcast({"type": "block_update", "x": x, "y": dest_y, "val": 8})
+
 async def world_simulation_loop():
     tick = 0
     while True:
         await asyncio.sleep(0.1)
         tick += 1
 
-        # 1. Simulate animals AI
+        # 1. Simulate animals AI & gravity
         for ent in ENTITIES:
+            if ent["hurt_cd"] > 0:
+                ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.1)
+
             ent["timer"] -= 0.1
             if ent["timer"] <= 0:
-                ent["timer"] = random.uniform(1.2, 4.0)
+                ent["timer"] = random.uniform(1.0, 3.5)
                 choice = random.choice(["idle", "walk", "walk"])
                 if choice == "idle":
                     ent["vx"] = 0.0
@@ -191,7 +219,7 @@ async def world_simulation_loop():
                     ent["vx"] = ent["dir"] * speed
 
             # Gravity
-            ent["vy"] = min(15.0, ent["vy"] + 2.4)
+            ent["vy"] = min(16.0, ent["vy"] + 2.4)
             nx = ent["x"] + ent["vx"] * 0.1
             bx = int(math.floor(nx + (0.35 if ent["vx"] > 0 else -0.35)))
             by_feet = int(math.floor(ent["y"] - 0.1))
@@ -199,9 +227,8 @@ async def world_simulation_loop():
 
             if 4 <= bx < WORLD_W - 4:
                 if is_solid_srv(bx, by_feet):
-                    # Jump over 1-block obstacle
                     if not is_solid_srv(bx, by_feet - 1) and not is_solid_srv(bx, by_head - 1):
-                        ent["vy"] = -7.5
+                        ent["vy"] = -7.8
                     else:
                         ent["vx"] = -ent["vx"]
                         ent["dir"] = -ent["dir"]
@@ -223,12 +250,11 @@ async def world_simulation_loop():
         # 2. Farmland hydration & wheat growth every 2 seconds
         if tick % 20 == 0:
             changed = []
-            for _ in range(45):
+            for _ in range(50):
                 rx = random.randint(2, WORLD_W - 3)
                 ry = random.randint(15, 70)
                 b = WORLD[ry][rx]
                 if b in (22, 23):
-                    # Check water within 4 blocks horizontally
                     has_water = False
                     for dx in range(-4, 5):
                         for dy in (-1, 0, 1):
@@ -250,6 +276,14 @@ async def world_simulation_loop():
                         changed.append((rx, ry, b + 1))
             for cx, cy, cval in changed:
                 await broadcast({"type": "block_update", "x": cx, "y": cy, "val": cval})
+
+async def start_background_tasks(app):
+    global SIM_TASK
+    SIM_TASK = asyncio.create_task(world_simulation_loop())
+
+async def cleanup_background_tasks(app):
+    if SIM_TASK:
+        SIM_TASK.cancel()
 
 async def ws_handler(request):
     ws = web.WebSocketResponse()
@@ -282,6 +316,7 @@ async def ws_handler(request):
                         "type": "init",
                         "id": pid,
                         "world": WORLD,
+                        "heights": HEIGHTS,
                         "spawn": {"x": SPAWN_X + 0.5, "y": float(SPAWN_Y)},
                         "players": PLAYERS,
                         "entities": ENTITIES
@@ -306,13 +341,17 @@ async def ws_handler(request):
                     if 0 <= bx < WORLD_W and 0 <= by < WORLD_H - 1:
                         WORLD[by][bx] = bval
                         await broadcast({"type": "block_update", "x": bx, "y": by, "val": bval})
+                        await apply_sand_gravity_around(bx, by)
 
                 elif mtype == "hit_entity":
                     eid = data.get("eid")
                     dmg = int(data.get("dmg", 2))
-                    for ent in list(ENTITIES):
+                    for ent in ENTITIES:
                         if ent["id"] == eid:
+                            if ent["hurt_cd"] > 0:
+                                break
                             ent["hp"] -= dmg
+                            ent["hurt_cd"] = 0.45
                             ent["vy"] = -5.5
                             if ent["hp"] <= 0:
                                 drops = {
@@ -323,11 +362,15 @@ async def ws_handler(request):
                                     "horse": [(106, 2)]
                                 }.get(ent["type"], [])
                                 await ws.send_str(json.dumps({"type": "mob_drops", "drops": drops}))
-                                # Respawn animal elsewhere
+                                # Respawn animal far away on solid ground
                                 nx = random.randint(18, WORLD_W - 18)
-                                ent["x"] = float(nx)
-                                ent["y"] = float(HEIGHTS[nx] - 2)
+                                while abs(nx - ent["x"]) < 30 or WORLD[HEIGHTS[nx]][nx] == 9:
+                                    nx = random.randint(18, WORLD_W - 18)
+                                ent["x"] = float(nx) + 0.5
+                                ent["y"] = find_safe_ground_y(nx, HEIGHTS[nx] - 2)
                                 ent["hp"] = ent["max_hp"]
+                                ent["hurt_cd"] = 0.5
+                                await broadcast({"type": "entities", "entities": ENTITIES})
                             break
 
                 elif mtype == "hit_player":
@@ -480,7 +523,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
     border: 3px solid #555; background: #6b6b6b; cursor: pointer; position: relative;
   }
-  /* YELLOW HIGHLIGHT FOR CRAFTABLE RECIPES */
   .rb-item.craftable {
     background: #f5d142;
     border-color: #fff275;
@@ -601,9 +643,7 @@ const TILE = 40;
 const WORLD_W = 280;
 const WORLD_H = 130;
 
-// Item & Block Definitions (1..29 = Blocks, 100+ = Items/Tools/Armor)
 const ITEMS = {
-  // Blocks
   1:  { name: "Grass Block", block: true, solid: true, hard: 0.5, tool: "shovel" },
   2:  { name: "Dirt", block: true, solid: true, hard: 0.45, tool: "shovel" },
   3:  { name: "Stone", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1, drop: 7 },
@@ -634,7 +674,6 @@ const ITEMS = {
   28: { name: "TNT", block: true, solid: true, hard: 0.2 },
   29: { name: "Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
 
-  // Materials & Food (100..130)
   100: { name: "Stick", stack: 64 },
   101: { name: "Raw Beef", stack: 64, food: 3 },
   102: { name: "Raw Porkchop", stack: 64, food: 3 },
@@ -654,39 +693,36 @@ const ITEMS = {
   122: { name: "Empty Bucket", stack: 16 },
   123: { name: "Water Bucket", stack: 1 },
 
-  // Tools: 5 tiers (1=Wood, 2=Stone, 3=Copper, 4=Iron, 5=Diamond)
-  // Pickaxes
   201: { name: "Wooden Pickaxe", toolType: "pickaxe", tier: 1, speed: 2.2, dmg: 3, stack: 1 },
   202: { name: "Stone Pickaxe", toolType: "pickaxe", tier: 2, speed: 3.4, dmg: 4, stack: 1 },
   203: { name: "Copper Pickaxe", toolType: "pickaxe", tier: 3, speed: 4.5, dmg: 4, stack: 1 },
   204: { name: "Iron Pickaxe", toolType: "pickaxe", tier: 4, speed: 5.8, dmg: 5, stack: 1 },
   205: { name: "Diamond Pickaxe", toolType: "pickaxe", tier: 5, speed: 8.0, dmg: 6, stack: 1 },
-  // Axes
+
   211: { name: "Wooden Axe", toolType: "axe", tier: 1, speed: 2.2, dmg: 4, stack: 1 },
   212: { name: "Stone Axe", toolType: "axe", tier: 2, speed: 3.4, dmg: 5, stack: 1 },
   213: { name: "Copper Axe", toolType: "axe", tier: 3, speed: 4.5, dmg: 6, stack: 1 },
   214: { name: "Iron Axe", toolType: "axe", tier: 4, speed: 5.8, dmg: 7, stack: 1 },
   215: { name: "Diamond Axe", toolType: "axe", tier: 5, speed: 8.0, dmg: 8, stack: 1 },
-  // Shovels
+
   221: { name: "Wooden Shovel", toolType: "shovel", tier: 1, speed: 2.2, dmg: 2, stack: 1 },
   222: { name: "Stone Shovel", toolType: "shovel", tier: 2, speed: 3.4, dmg: 3, stack: 1 },
   223: { name: "Copper Shovel", toolType: "shovel", tier: 3, speed: 4.5, dmg: 3, stack: 1 },
   224: { name: "Iron Shovel", toolType: "shovel", tier: 4, speed: 5.8, dmg: 4, stack: 1 },
   225: { name: "Diamond Shovel", toolType: "shovel", tier: 5, speed: 8.0, dmg: 5, stack: 1 },
-  // Hoes
+
   231: { name: "Wooden Hoe", toolType: "hoe", tier: 1, speed: 2.0, dmg: 2, stack: 1 },
   232: { name: "Stone Hoe", toolType: "hoe", tier: 2, speed: 3.0, dmg: 2, stack: 1 },
   233: { name: "Copper Hoe", toolType: "hoe", tier: 3, speed: 4.0, dmg: 3, stack: 1 },
   234: { name: "Iron Hoe", toolType: "hoe", tier: 4, speed: 5.0, dmg: 3, stack: 1 },
   235: { name: "Diamond Hoe", toolType: "hoe", tier: 5, speed: 6.5, dmg: 4, stack: 1 },
-  // Swords
+
   241: { name: "Wooden Sword", toolType: "sword", tier: 1, speed: 1.5, dmg: 5, stack: 1 },
   242: { name: "Stone Sword", toolType: "sword", tier: 2, speed: 1.5, dmg: 6, stack: 1 },
   243: { name: "Copper Sword", toolType: "sword", tier: 3, speed: 1.5, dmg: 7, stack: 1 },
   244: { name: "Iron Sword", toolType: "sword", tier: 4, speed: 1.5, dmg: 8, stack: 1 },
   245: { name: "Diamond Sword", toolType: "sword", tier: 5, speed: 1.5, dmg: 10, stack: 1 },
 
-  // Armor (slot: 0=Helmet, 1=Chestplate, 2=Leggings, 3=Boots)
   301: { name: "Copper Helmet", armorSlot: 0, def: 2, mat: "copper", stack: 1 },
   302: { name: "Copper Chestplate", armorSlot: 1, def: 4, mat: "copper", stack: 1 },
   303: { name: "Copper Leggings", armorSlot: 2, def: 3, mat: "copper", stack: 1 },
@@ -719,7 +755,6 @@ function noise(g, cols, cnt, s=1) {
   }
 }
 
-// Block Textures
 makeTex(1, g => { g.fillStyle = "#866043"; g.fillRect(0,0,16,16); noise(g, ["#6e4d34","#9a7050","#593d29"], 48); g.fillStyle = "#599834"; g.fillRect(0,0,16,4); g.fillStyle = "#467d27"; [0,2,5,7,10,12,14].forEach((x,i)=>g.fillRect(x,3,2,(i%2)+1)); });
 makeTex(2, g => { g.fillStyle = "#866043"; g.fillRect(0,0,16,16); noise(g, ["#6e4d34","#9a7050","#593d29"], 60); });
 makeTex(3, g => { g.fillStyle = "#7d7d7d"; g.fillRect(0,0,16,16); noise(g, ["#686868","#8f8f8f","#5c5c5c"], 55, 2); });
@@ -728,7 +763,12 @@ makeTex(5, g => { g.fillStyle = "#3a7d22"; g.fillRect(0,0,16,16); noise(g, ["#2a
 makeTex(6, g => { g.fillStyle = "#b8945f"; g.fillRect(0,0,16,16); g.fillStyle = "#8c6d41"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); g.fillRect(7,0,1,4); g.fillRect(14,4,1,4); g.fillRect(3,8,1,4); g.fillRect(11,12,1,4); });
 makeTex(7, g => { g.fillStyle = "#666"; g.fillRect(0,0,16,16); g.fillStyle = "#8a8a8a"; g.fillRect(1,1,6,5); g.fillRect(8,1,7,4); g.fillRect(1,7,4,5); g.fillRect(6,6,6,6); g.fillRect(13,6,2,6); g.fillRect(1,13,7,2); g.fillRect(9,13,6,2); });
 makeTex(8, g => { g.fillStyle = "#dfd59b"; g.fillRect(0,0,16,16); noise(g, ["#cfc386","#ece4b4","#bfb275"], 50); });
-makeTex(9, g => { g.fillStyle = "rgba(42,109,219,0.78)"; g.fillRect(0,0,16,16); g.fillStyle = "rgba(115,173,255,0.55)"; g.fillRect(1,3,6,1); g.fillRect(9,9,6,1); g.fillRect(3,13,5,1); });
+// Bright vibrant Minecraft blue water!
+makeTex(9, g => {
+  g.fillStyle = "#2b7fff"; g.fillRect(0,0,16,16);
+  g.fillStyle = "#5ca0ff"; g.fillRect(0,0,16,3);
+  g.fillStyle = "#8cc0ff"; g.fillRect(1,4,6,1); g.fillRect(9,9,6,1); g.fillRect(3,13,5,1);
+});
 makeTex(10, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#1c1c1c"; g.fillRect(3,3,3,3); g.fillRect(10,4,3,2); g.fillRect(5,10,4,3); g.fillRect(11,11,2,2); });
 makeTex(11, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#d46b38"; g.fillRect(3,3,3,3); g.fillRect(10,4,3,2); g.fillStyle="#46a882"; g.fillRect(5,10,3,2); g.fillRect(11,11,2,2); });
 makeTex(12, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#d8af93"; g.fillRect(3,3,3,2); g.fillRect(10,5,3,3); g.fillRect(4,10,3,3); g.fillRect(11,11,2,2); });
@@ -750,6 +790,42 @@ makeTex(27, g => { g.fillStyle="#9e7134"; g.fillRect(1,2,14,13); g.strokeStyle="
 makeTex(28, g => { g.fillStyle="#db3226"; g.fillRect(0,0,16,16); g.fillStyle="#fff"; g.fillRect(0,5,16,6); g.fillStyle="#000"; g.fillRect(2,6,3,1); g.fillRect(3,6,1,4); g.fillRect(6,6,1,4); g.fillRect(8,6,1,4); g.fillRect(7,7,1,2); g.fillRect(11,6,3,1); g.fillRect(12,6,1,4); });
 makeTex(29, g => { g.fillStyle="#9c4738"; g.fillRect(0,0,16,16); g.fillStyle="#c7c2b8"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
 
+// Cave Background Wall Textures (unmineable underground scenery!)
+const BG_STONE = document.createElement("canvas");
+BG_STONE.width = 16; BG_STONE.height = 16;
+(() => {
+  const g = BG_STONE.getContext("2d");
+  g.fillStyle = "#3a3634"; g.fillRect(0,0,16,16);
+  noise(g, ["#2e2a28", "#47423f", "#242120"], 50, 2);
+})();
+
+const BG_COAL = document.createElement("canvas");
+BG_COAL.width = 16; BG_COAL.height = 16;
+(() => {
+  const g = BG_COAL.getContext("2d");
+  g.drawImage(BG_STONE, 0, 0);
+  g.fillStyle = "#161616";
+  g.fillRect(3,4,3,3); g.fillRect(10,5,3,2); g.fillRect(6,11,3,2);
+})();
+
+const BG_MOSS = document.createElement("canvas");
+BG_MOSS.width = 16; BG_MOSS.height = 16;
+(() => {
+  const g = BG_MOSS.getContext("2d");
+  g.drawImage(BG_STONE, 0, 0);
+  g.fillStyle = "#2b4724";
+  g.fillRect(2,2,4,3); g.fillRect(9,7,5,4); g.fillRect(4,12,4,3);
+})();
+
+const BG_CRYSTAL = document.createElement("canvas");
+BG_CRYSTAL.width = 16; BG_CRYSTAL.height = 16;
+(() => {
+  const g = BG_CRYSTAL.getContext("2d");
+  g.drawImage(BG_STONE, 0, 0);
+  g.fillStyle = "#296973"; g.fillRect(4,5,2,4); g.fillRect(10,9,2,3);
+  g.fillStyle = "#48a9b8"; g.fillRect(4,5,1,2);
+})();
+
 // Items & Materials Textures
 makeTex(100, g => { g.fillStyle="#7a5832"; for(let i=0;i<10;i++) g.fillRect(3+i,12-i,2,2); });
 makeTex(101, g => { g.fillStyle="#b8322c"; g.fillRect(3,4,10,8); g.fillStyle="#f2d5cf"; g.fillRect(4,5,3,2); g.fillRect(9,9,3,2); });
@@ -768,54 +844,30 @@ makeTex(113, g => { g.fillStyle="#4ee8e0"; g.fillRect(5,3,6,10); g.fillRect(3,5,
 makeTex(120, g => { g.fillStyle="#59a832"; g.fillRect(4,6,2,2); g.fillRect(9,5,2,2); g.fillRect(6,10,2,2); g.fillRect(10,9,2,2); });
 makeTex(121, g => { g.fillStyle="#deb83c"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,3,2); });
 makeTex(122, g => { g.fillStyle="#9aa1a6"; g.fillRect(3,4,10,9); g.fillStyle="#444"; g.fillRect(5,4,6,2); });
-makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2a6ddb"; g.fillRect(4,5,8,3); });
+makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2b7fff"; g.fillRect(4,5,8,3); });
 
-// Tool Textures Generator (5 tiers)
 const TIER_COLS = { 1: "#9e7b47", 2: "#8c8c8c", 3: "#d66936", 4: "#e0e0e0", 5: "#4ee8e0" };
 for (let t = 1; t <= 5; t++) {
   const col = TIER_COLS[t];
-  // Pickaxe (201..205)
-  makeTex(200 + t, g => {
-    g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2);
-    g.fillStyle = col; g.fillRect(4,2,8,2); g.fillRect(3,3,2,3); g.fillRect(11,3,2,3);
-  });
-  // Axe (211..215)
-  makeTex(210 + t, g => {
-    g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2);
-    g.fillStyle = col; g.fillRect(8,2,5,6); g.fillRect(7,3,2,4);
-  });
-  // Shovel (221..225)
-  makeTex(220 + t, g => {
-    g.fillStyle = "#6b4c28"; for(let i=0;i<8;i++) g.fillRect(3+i,12-i,2,2);
-    g.fillStyle = col; g.fillRect(10,2,4,4);
-  });
-  // Hoe (231..235)
-  makeTex(230 + t, g => {
-    g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2);
-    g.fillStyle = col; g.fillRect(6,2,7,2); g.fillRect(6,3,2,2);
-  });
-  // Sword (241..245)
-  makeTex(240 + t, g => {
-    g.fillStyle = "#6b4c28"; g.fillRect(3,11,2,2); g.fillRect(5,9,2,2);
-    g.fillStyle = col; g.fillRect(4,7,5,2); g.fillRect(7,8,2,4);
-    for(let i=0;i<6;i++) g.fillRect(7+i,7-i,2,2);
-  });
+  makeTex(200 + t, g => { g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2); g.fillStyle = col; g.fillRect(4,2,8,2); g.fillRect(3,3,2,3); g.fillRect(11,3,2,3); });
+  makeTex(210 + t, g => { g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2); g.fillStyle = col; g.fillRect(8,2,5,6); g.fillRect(7,3,2,4); });
+  makeTex(220 + t, g => { g.fillStyle = "#6b4c28"; for(let i=0;i<8;i++) g.fillRect(3+i,12-i,2,2); g.fillStyle = col; g.fillRect(10,2,4,4); });
+  makeTex(230 + t, g => { g.fillStyle = "#6b4c28"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,2); g.fillStyle = col; g.fillRect(6,2,7,2); g.fillRect(6,3,2,2); });
+  makeTex(240 + t, g => { g.fillStyle = "#6b4c28"; g.fillRect(3,11,2,2); g.fillRect(5,9,2,2); g.fillStyle = col; g.fillRect(4,7,5,2); g.fillRect(7,8,2,4); for(let i=0;i<6;i++) g.fillRect(7+i,7-i,2,2); });
 }
 
-// Armor Textures Generator (Copper=301..304, Iron=311..314, Diamond=321..324)
 const ARMOR_SETS = [
   { base: 300, col: "#d66936" },
   { base: 310, col: "#e0e0e0" },
   { base: 320, col: "#4ee8e0" }
 ];
 ARMOR_SETS.forEach(s => {
-  makeTex(s.base + 1, g => { g.fillStyle = s.col; g.fillRect(3,4,10,7); g.clearRect(6,8,4,3); }); // Helmet
-  makeTex(s.base + 2, g => { g.fillStyle = s.col; g.fillRect(2,3,12,10); g.clearRect(6,3,4,2); }); // Chest
-  makeTex(s.base + 3, g => { g.fillStyle = s.col; g.fillRect(3,3,10,10); g.clearRect(7,7,2,6); }); // Legs
-  makeTex(s.base + 4, g => { g.fillStyle = s.col; g.fillRect(2,8,5,5); g.fillRect(9,8,5,5); }); // Boots
+  makeTex(s.base + 1, g => { g.fillStyle = s.col; g.fillRect(3,4,10,7); g.clearRect(6,8,4,3); });
+  makeTex(s.base + 2, g => { g.fillStyle = s.col; g.fillRect(2,3,12,10); g.clearRect(6,3,4,2); });
+  makeTex(s.base + 3, g => { g.fillStyle = s.col; g.fillRect(3,3,10,10); g.clearRect(7,7,2,6); });
+  makeTex(s.base + 4, g => { g.fillStyle = s.col; g.fillRect(2,8,5,5); g.fillRect(9,8,5,5); });
 });
 
-// RECIPES LIST (used in Recipe Book & Crafting Grid)
 const RECIPES = [
   { out: 6, count: 4, cat: "blocks", req: { 4: 1 }, desc: "4x Oak Planks (1 Oak Log)" },
   { out: 100, count: 4, cat: "blocks", req: { 6: 2 }, desc: "4x Sticks (2 Oak Planks)" },
@@ -830,42 +882,36 @@ const RECIPES = [
   { out: 29, count: 4, cat: "blocks", req: { 7: 2 }, desc: "4x Bricks (2 Cobblestone)" },
   { out: 15, count: 4, cat: "blocks", req: { 8: 2 }, desc: "4x Glass (2 Sand)" },
 
-  // Wooden Tools
   { out: 201, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, desc: "Wooden Pickaxe (3 Planks + 2 Sticks)" },
   { out: 211, count: 1, cat: "tools", req: { 6: 3, 100: 2 }, desc: "Wooden Axe (3 Planks + 2 Sticks)" },
   { out: 221, count: 1, cat: "tools", req: { 6: 1, 100: 2 }, desc: "Wooden Shovel (1 Plank + 2 Sticks)" },
   { out: 231, count: 1, cat: "tools", req: { 6: 2, 100: 2 }, desc: "Wooden Hoe (2 Planks + 2 Sticks)" },
   { out: 241, count: 1, cat: "tools", req: { 6: 2, 100: 1 }, desc: "Wooden Sword (2 Planks + 1 Stick)" },
 
-  // Stone Tools
   { out: 202, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, desc: "Stone Pickaxe (3 Cobblestone + 2 Sticks)" },
   { out: 212, count: 1, cat: "tools", req: { 7: 3, 100: 2 }, desc: "Stone Axe (3 Cobblestone + 2 Sticks)" },
   { out: 222, count: 1, cat: "tools", req: { 7: 1, 100: 2 }, desc: "Stone Shovel (1 Cobblestone + 2 Sticks)" },
   { out: 232, count: 1, cat: "tools", req: { 7: 2, 100: 2 }, desc: "Stone Hoe (2 Cobblestone + 2 Sticks)" },
   { out: 242, count: 1, cat: "tools", req: { 7: 2, 100: 1 }, desc: "Stone Sword (2 Cobblestone + 1 Stick)" },
 
-  // Copper Tools
   { out: 203, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, desc: "Copper Pickaxe (3 Copper + 2 Sticks)" },
   { out: 213, count: 1, cat: "tools", req: { 111: 3, 100: 2 }, desc: "Copper Axe (3 Copper + 2 Sticks)" },
   { out: 223, count: 1, cat: "tools", req: { 111: 1, 100: 2 }, desc: "Copper Shovel (1 Copper + 2 Sticks)" },
   { out: 233, count: 1, cat: "tools", req: { 111: 2, 100: 2 }, desc: "Copper Hoe (2 Copper + 2 Sticks)" },
   { out: 243, count: 1, cat: "tools", req: { 111: 2, 100: 1 }, desc: "Copper Sword (2 Copper + 1 Stick)" },
 
-  // Iron Tools
   { out: 204, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, desc: "Iron Pickaxe (3 Iron + 2 Sticks)" },
   { out: 214, count: 1, cat: "tools", req: { 112: 3, 100: 2 }, desc: "Iron Axe (3 Iron + 2 Sticks)" },
   { out: 224, count: 1, cat: "tools", req: { 112: 1, 100: 2 }, desc: "Iron Shovel (1 Iron + 2 Sticks)" },
   { out: 234, count: 1, cat: "tools", req: { 112: 2, 100: 2 }, desc: "Iron Hoe (2 Iron + 2 Sticks)" },
   { out: 244, count: 1, cat: "tools", req: { 112: 2, 100: 1 }, desc: "Iron Sword (2 Iron + 1 Stick)" },
 
-  // Diamond Tools
   { out: 205, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, desc: "Diamond Pickaxe (3 Diamonds + 2 Sticks)" },
   { out: 215, count: 1, cat: "tools", req: { 113: 3, 100: 2 }, desc: "Diamond Axe (3 Diamonds + 2 Sticks)" },
   { out: 225, count: 1, cat: "tools", req: { 113: 1, 100: 2 }, desc: "Diamond Shovel (1 Diamond + 2 Sticks)" },
   { out: 235, count: 1, cat: "tools", req: { 113: 2, 100: 2 }, desc: "Diamond Hoe (2 Diamonds + 2 Sticks)" },
   { out: 245, count: 1, cat: "tools", req: { 113: 2, 100: 1 }, desc: "Diamond Sword (2 Diamonds + 1 Stick)" },
 
-  // Armor Sets (Copper, Iron, Diamond)
   { out: 301, count: 1, cat: "armor", req: { 111: 5 }, desc: "Copper Helmet (5 Copper)" },
   { out: 302, count: 1, cat: "armor", req: { 111: 8 }, desc: "Copper Chestplate (8 Copper)" },
   { out: 303, count: 1, cat: "armor", req: { 111: 7 }, desc: "Copper Leggings (7 Copper)" },
@@ -886,16 +932,16 @@ const RECIPES = [
 let ws = null;
 let myId = null;
 let world = [];
+let heights = [];
 let players = {};
 let entities = [];
 let selectedSkin = 0;
 let worldTime = 0;
 
-// TRUE SURVIVAL: 36 slots completely empty at spawn! (0..8 = Hotbar, 9..35 = Main Inventory)
 const inv = new Array(36).fill(null);
-const armorSlots = [null, null, null, null]; // Helmet, Chest, Legs, Boots
+const armorSlots = [null, null, null, null];
 let craftSlots = new Array(9).fill(null);
-let craftSize = 2; // 2x2 in E, 3x3 when clicking Crafting Table
+let craftSize = 2;
 let cursorItem = null;
 let selectedSlot = 0;
 let invOpen = false;
@@ -903,7 +949,7 @@ let bookOpen = true;
 let bookCat = "all";
 
 const me = {
-  x: 140, y: 40,
+  x: 140, y: 46,
   w: 0.68, h: 1.78,
   vx: 0, vy: 0,
   onGround: false,
@@ -913,10 +959,9 @@ const me = {
   hp: 20,
   hunger: 20,
   hungerTick: 0,
-  spawnX: 140, spawnY: 40
+  spawnX: 140, spawnY: 46
 };
 
-// Join screen events
 document.querySelectorAll(".skin-btn").forEach(btn => {
   btn.addEventListener("click", () => {
     document.querySelectorAll(".skin-btn").forEach(b => b.classList.remove("active"));
@@ -938,6 +983,7 @@ function connectServer() {
     if (msg.type === "init") {
       myId = msg.id;
       world = msg.world;
+      heights = msg.heights || [];
       players = msg.players;
       entities = msg.entities || [];
       me.x = msg.spawn.x;
@@ -1158,7 +1204,6 @@ function openInventory(size = 2) {
 }
 
 function closeInventory() {
-  // Return items left in crafting grid or cursor to inventory
   if (cursorItem) { giveItem(cursorItem.id, cursorItem.count); cursorItem = null; }
   for (let i = 0; i < 9; i++) {
     if (craftSlots[i]) { giveItem(craftSlots[i].id, craftSlots[i].count); craftSlots[i] = null; }
@@ -1261,7 +1306,6 @@ function renderRecipeBook() {
 function renderInventoryUI() {
   renderRecipeBook();
 
-  // Armor slots
   const aWrap = document.getElementById("armor-slots");
   aWrap.innerHTML = "";
   const armorLabels = ["⛑️", "👕", "👖", "👢"];
@@ -1274,14 +1318,12 @@ function renderInventoryUI() {
     aWrap.appendChild(s);
   }
 
-  // Character preview in Inventory
   const prev = document.getElementById("char-preview");
   const pg = prev.getContext("2d");
   pg.clearRect(0, 0, 112, 204);
   pg.imageSmoothingEnabled = false;
   drawCharacterOnCtx(pg, 56, 178, 1, selectedSkin, inv[selectedSlot]?.id || 0, 0, armorSlots.map(a => a ? a.id : 0), 1.75);
 
-  // Crafting grid (2x2 or 3x3)
   const cg = document.getElementById("craft-grid");
   cg.className = craftSize === 3 ? "craft-grid-3x3" : "craft-grid-2x2";
   cg.innerHTML = "";
@@ -1294,7 +1336,6 @@ function renderInventoryUI() {
     cg.appendChild(s);
   }
 
-  // Crafting output
   const outSlot = document.getElementById("craft-output");
   outSlot.innerHTML = "";
   const matched = matchManualCraftGrid();
@@ -1312,7 +1353,6 @@ function renderInventoryUI() {
     outSlot.onmousedown = null;
   }
 
-  // Main 27 slots (9..35)
   const mg = document.getElementById("main-inv-grid");
   mg.innerHTML = "";
   for (let i = 9; i < 36; i++) {
@@ -1323,7 +1363,6 @@ function renderInventoryUI() {
     mg.appendChild(s);
   }
 
-  // Bottom 9 hotbar slots (0..8)
   const hg = document.getElementById("hotbar-inv-grid");
   hg.innerHTML = "";
   for (let i = 0; i < 9; i++) {
@@ -1335,7 +1374,7 @@ function renderInventoryUI() {
   }
 }
 
-// Controls
+// Controls — using e.code so E / T / R work even when keyboard layout is Hebrew!
 const keys = {};
 let mouse = { x: 0, y: 0, left: false, right: false };
 let mining = { bx: -1, by: -1, progress: 0 };
@@ -1356,26 +1395,27 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  if (e.key === "e" || e.key === "E" || (e.key === "Escape" && invOpen)) {
+  if (e.code === "KeyE" || (e.code === "Escape" && invOpen)) {
+    e.preventDefault();
     if (invOpen) closeInventory();
     else openInventory(2);
     return;
   }
   if (invOpen) return;
 
-  if (e.key === "t" || e.key === "T") {
+  if (e.code === "KeyT") {
     e.preventDefault();
     chatInput.style.display = "block";
     chatInput.focus();
     return;
   }
-  if (e.key === "r" || e.key === "R") {
+  if (e.code === "KeyR") {
     me.x = me.spawnX; me.y = me.spawnY;
     me.vx = 0; me.vy = 0; me.fallStartY = me.y;
     return;
   }
-  if (e.key >= "1" && e.key <= "9") {
-    selectedSlot = parseInt(e.key) - 1;
+  if (e.code >= "Digit1" && e.code <= "Digit9") {
+    selectedSlot = parseInt(e.code.replace("Digit", "")) - 1;
     renderHotbar();
   }
   keys[e.code] = true;
@@ -1435,14 +1475,14 @@ function tryAttackTarget() {
   const held = inv[selectedSlot] ? ITEMS[inv[selectedSlot].id] : null;
   const dmg = held?.dmg || 2;
 
-  // Check animals
   for (const ent of entities) {
-    if (Math.hypot(ent.x - wx, (ent.y - 0.6) - wy) < 1.1 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
+    if (ent.hurt_cd > 0) continue;
+    if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
+      ent.hurt_cd = 0.45;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_entity", eid: ent.id, dmg }));
       return;
     }
   }
-  // Check PvP players
   for (const pid in players) {
     if (pid === myId) continue;
     const p = players[pid];
@@ -1458,7 +1498,6 @@ function tryRightClickAction() {
   const cur = inv[selectedSlot];
   const curInfo = cur ? ITEMS[cur.id] : null;
 
-  // 1. Eat food if holding food
   if (curInfo?.food && me.hunger < 20) {
     me.hunger = Math.min(20, me.hunger + curInfo.food);
     me.hp = Math.min(20, me.hp + 2);
@@ -1469,7 +1508,6 @@ function tryRightClickAction() {
     return;
   }
 
-  // 2. Equip armor directly with RMB
   if (curInfo && curInfo.armorSlot !== undefined) {
     const slotIdx = curInfo.armorSlot;
     const prev = armorSlots[slotIdx];
@@ -1483,7 +1521,6 @@ function tryRightClickAction() {
   if (!inRange || bx < 0 || bx >= WORLD_W || by < 0 || by >= WORLD_H - 1) return;
   const targetBlock = world[by][bx];
 
-  // 3. Interact with Crafting Table or Door
   if (targetBlock === 17) {
     openInventory(3);
     return;
@@ -1495,7 +1532,6 @@ function tryRightClickAction() {
     return;
   }
 
-  // 4. Bucket: scoop water or place water
   if (cur && cur.id === 122 && targetBlock === 9) {
     inv[selectedSlot] = { id: 123, count: 1 };
     world[by][bx] = 0;
@@ -1511,7 +1547,6 @@ function tryRightClickAction() {
     return;
   }
 
-  // 5. Hoe: till Grass (1) or Dirt (2) into Farmland (22)
   if (curInfo?.toolType === "hoe" && (targetBlock === 1 || targetBlock === 2) && world[by - 1]?.[bx] === 0) {
     world[by][bx] = 22;
     me.swing = 1.0;
@@ -1519,7 +1554,6 @@ function tryRightClickAction() {
     return;
   }
 
-  // 6. Plant Wheat Seeds (120) on Farmland (22 or 23)
   if (cur && cur.id === 120 && (targetBlock === 22 || targetBlock === 23) && world[by - 1]?.[bx] === 0) {
     world[by - 1][bx] = 24;
     cur.count--;
@@ -1530,7 +1564,6 @@ function tryRightClickAction() {
     return;
   }
 
-  // 7. Place normal block
   if (cur && curInfo?.block && (targetBlock === 0 || targetBlock === 9 || targetBlock === 21)) {
     if (curInfo.solid) {
       const px1 = me.x - me.w / 2, px2 = me.x + me.w / 2;
@@ -1549,11 +1582,11 @@ function tryRightClickAction() {
 let lastNetSend = 0;
 function update(dt) {
   if (!myId || !world.length) return;
-  worldTime = (worldTime + dt * 0.01) % 1;
+  // Realistic slow Minecraft day/night cycle (~10 minutes full cycle)
+  worldTime = (worldTime + dt * 0.0017) % 1;
 
-  // Hunger & passive regeneration
   me.hungerTick += dt;
-  if (me.hungerTick > 22) {
+  if (me.hungerTick > 25) {
     me.hungerTick = 0;
     if (me.hunger > 0) me.hunger--;
     else if (me.hp > 2) takeDamage(1);
@@ -1561,7 +1594,6 @@ function update(dt) {
     renderStatusBars();
   }
 
-  // Movement
   const speed = 6.2;
   let move = 0;
   if (!invOpen) {
@@ -1588,7 +1620,6 @@ function update(dt) {
   if (inWater && me.vy > 3.5) me.vy = 3.5;
   if (me.vy > 24) me.vy = 24;
 
-  // Track fall start height when descending
   if (inWater) {
     me.fallStartY = me.y;
   } else if (!me.onGround && me.vy > 0 && me.fallStartY === null) {
@@ -1603,7 +1634,6 @@ function update(dt) {
   me.onGround = false;
   resolveCollisionY();
 
-  // FALL DAMAGE: 4 blocks = 1 HP (half heart), 5 blocks = 2 HP (1 heart), etc.
   if (!wasOnGround && me.onGround && !inWater && me.fallStartY !== null) {
     const fallenBlocks = me.y - me.fallStartY;
     if (fallenBlocks >= 3.85) {
@@ -1615,7 +1645,6 @@ function update(dt) {
     me.fallStartY = null;
   }
 
-  // Mining blocks
   if (mouse.left && !invOpen) {
     me.swing = Math.max(me.swing, 0.8);
     const { bx, by, inRange } = getTargetBlock();
@@ -1635,7 +1664,6 @@ function update(dt) {
         world[by][bx] = 0;
         if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 0 }));
 
-        // Check tool tier requirement for stone/ores
         const reqTier = bInfo.minTier || 0;
         const myTier = (held && held.toolType === bInfo.tool) ? (held.tier || 0) : 0;
         if (myTier >= reqTier) {
@@ -1655,9 +1683,8 @@ function update(dt) {
 
   if (me.swing > 0) me.swing = Math.max(0, me.swing - dt * 4);
   document.getElementById("coords").textContent = `${Math.floor(me.x)}, ${WORLD_H - Math.floor(me.y)}`;
-  document.getElementById("time-label").textContent = worldTime < 0.58 ? "Day" : "Night";
+  document.getElementById("time-label").textContent = worldTime < 0.65 ? "Day" : "Night";
 
-  // Network sync
   const now = performance.now();
   if (ws && ws.readyState === 1 && now - lastNetSend > 45) {
     lastNetSend = now;
@@ -1742,25 +1769,21 @@ function drawCharacterOnCtx(g, px, py, dir, skin, held, swing, armorArr, scale =
   const legSwing = Math.sin(walkPhase) * 0.45;
   const armSwing = -legSwing + (swing ? Math.sin(swing * Math.PI) * 1.3 : 0);
 
-  // Back leg
   g.save(); g.translate(0, -26); g.rotate(-legSwing);
   g.fillStyle = getArmorColor(legsId) || "#2b3275";
   g.fillRect(-5, 0, 10, 26);
   if (bootsId) { g.fillStyle = getArmorColor(bootsId); g.fillRect(-5, 19, 10, 7); }
   g.restore();
 
-  // Front leg
   g.save(); g.translate(0, -26); g.rotate(legSwing);
   g.fillStyle = getArmorColor(legsId) || pal.pants;
   g.fillRect(-5, 0, 10, 26);
   if (bootsId) { g.fillStyle = getArmorColor(bootsId); g.fillRect(-5, 19, 10, 7); }
   g.restore();
 
-  // Torso
   g.fillStyle = getArmorColor(chestId) || pal.shirt;
   g.fillRect(-6, -50, 12, 24);
 
-  // Head
   g.fillStyle = pal.skin;
   g.fillRect(-9, -68, 18, 18);
   g.fillStyle = pal.hair;
@@ -1769,14 +1792,12 @@ function drawCharacterOnCtx(g, px, py, dir, skin, held, swing, armorArr, scale =
   g.fillStyle = "#fff"; g.fillRect(3, -61, 4, 3);
   g.fillStyle = "#3f2a75"; g.fillRect(5, -61, 2, 3);
 
-  // Helmet
   if (helmId) {
     g.fillStyle = getArmorColor(helmId);
     g.fillRect(-10, -70, 20, 7);
     g.fillRect(-10, -63, 6, 13);
   }
 
-  // Arm + Held item
   g.save(); g.translate(0, -47); g.rotate(armSwing);
   g.fillStyle = getArmorColor(chestId) || pal.shirt;
   g.fillRect(-4, 0, 8, 8);
@@ -1797,9 +1818,9 @@ function drawAnimal(ent) {
   ctx.scale(ent.dir || 1, 1);
 
   if (ent.type === "sheep") {
-    ctx.fillStyle = "#f2f2f2"; ctx.fillRect(-16, -24, 32, 16); // Wool body
-    ctx.fillStyle = "#d9b39c"; ctx.fillRect(12, -26, 10, 10); // Head
-    ctx.fillStyle = "#555"; ctx.fillRect(-12, -8, 5, 8); ctx.fillRect(8, -8, 5, 8); // Legs
+    ctx.fillStyle = "#f2f2f2"; ctx.fillRect(-16, -24, 32, 16);
+    ctx.fillStyle = "#d9b39c"; ctx.fillRect(12, -26, 10, 10);
+    ctx.fillStyle = "#555"; ctx.fillRect(-12, -8, 5, 8); ctx.fillRect(8, -8, 5, 8);
   } else if (ent.type === "cow") {
     ctx.fillStyle = "#4a3525"; ctx.fillRect(-18, -26, 36, 18);
     ctx.fillStyle = "#e8e8e8"; ctx.fillRect(-10, -24, 10, 8); ctx.fillRect(4, -18, 9, 8);
@@ -1808,35 +1829,50 @@ function drawAnimal(ent) {
   } else if (ent.type === "pig") {
     ctx.fillStyle = "#f29cb7"; ctx.fillRect(-15, -20, 30, 14);
     ctx.fillRect(11, -22, 10, 10);
-    ctx.fillStyle = "#d97795"; ctx.fillRect(19, -18, 4, 5); // Snout
+    ctx.fillStyle = "#d97795"; ctx.fillRect(19, -18, 4, 5);
     ctx.fillRect(-12, -6, 5, 6); ctx.fillRect(8, -6, 5, 6);
   } else if (ent.type === "chicken") {
     ctx.fillStyle = "#ffffff"; ctx.fillRect(-8, -14, 16, 10);
     ctx.fillRect(5, -20, 7, 8);
-    ctx.fillStyle = "#f2a922"; ctx.fillRect(12, -17, 4, 3); // Beak
-    ctx.fillStyle = "#d92626"; ctx.fillRect(10, -14, 2, 3); // Wattle
+    ctx.fillStyle = "#f2a922"; ctx.fillRect(12, -17, 4, 3);
+    ctx.fillStyle = "#d92626"; ctx.fillRect(10, -14, 2, 3);
     ctx.fillStyle = "#f2a922"; ctx.fillRect(-3, -4, 2, 4); ctx.fillRect(3, -4, 2, 4);
   } else if (ent.type === "horse") {
     ctx.fillStyle = "#8a522a"; ctx.fillRect(-20, -32, 40, 18);
-    ctx.fillRect(14, -44, 10, 18); // Neck
-    ctx.fillRect(16, -46, 14, 9);  // Head
-    ctx.fillStyle = "#26170c"; ctx.fillRect(12, -44, 3, 14); // Mane
+    ctx.fillRect(14, -44, 10, 18);
+    ctx.fillRect(16, -46, 14, 9);
+    ctx.fillStyle = "#26170c"; ctx.fillRect(12, -44, 3, 14);
     ctx.fillStyle = "#5c3519"; ctx.fillRect(-16, -14, 6, 14); ctx.fillRect(12, -14, 6, 14);
   }
+
+  // Red flash when hurt
+  if (ent.hurt_cd > 0) {
+    ctx.fillStyle = "rgba(255, 40, 40, 0.45)";
+    ctx.fillRect(-20, -46, 42, 46);
+  }
   ctx.restore();
+}
+
+function getCaveWallTexture(x, y) {
+  const h = (x * 374761393 + y * 668265263) ^ (x * y);
+  const mod = Math.abs(h) % 29;
+  if (mod === 0 || mod === 1) return BG_COAL;
+  if (mod === 2 && y < 78) return BG_MOSS;
+  if (mod === 3 && y > 85) return BG_CRYSTAL;
+  return BG_STONE;
 }
 
 function render() {
   if (!myId || !world.length) { requestAnimationFrame(render); return; }
   ctx.imageSmoothingEnabled = false;
 
-  const isNight = worldTime >= 0.58;
+  const isNight = worldTime >= 0.65;
   ctx.fillStyle = isNight ? "#0d1426" : "#78a7ff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Sun / Moon
-  const celX = canvas.width * (0.15 + ((worldTime % 0.5) * 1.4));
-  const celY = 85 + Math.abs(0.25 - (worldTime % 0.5)) * 180;
+  const celRatio = isNight ? (worldTime - 0.65) / 0.35 : worldTime / 0.65;
+  const celX = canvas.width * (0.1 + celRatio * 0.8);
+  const celY = 85 + Math.abs(0.5 - celRatio) * 180;
   ctx.fillStyle = isNight ? "#e6eeff" : "#fff48f";
   ctx.fillRect(celX, celY, 44, 44);
 
@@ -1854,16 +1890,20 @@ function render() {
   for (let y = startY; y <= endY; y++) {
     for (let x = startX; x <= endX; x++) {
       const id = world[y][x];
-      if (id !== 0 && TEX[id]) {
-        ctx.drawImage(TEX[id], x * TILE, y * TILE, TILE, TILE);
-      } else if (y > 50) {
-        ctx.fillStyle = "#2b2420";
-        ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+      const surfY = heights[x] ?? 46;
+
+      // Draw unmineable cave background wall only underground below surface!
+      if (y > surfY + 2 && (id === 0 || id === 16 || id === 20 || id === 21 || id === 24 || id === 25 || id === 26)) {
+        ctx.drawImage(getCaveWallTexture(x, y), x * TILE, y * TILE, TILE, TILE);
       }
 
-      if (id !== 16) {
-        let dark = isNight ? 0.42 : 0;
-        if (y > 54) dark = Math.max(dark, Math.min(0.76, (y - 54) * 0.018));
+      if (id !== 0 && TEX[id]) {
+        ctx.drawImage(TEX[id], x * TILE, y * TILE, TILE, TILE);
+      }
+
+      if (id !== 16 && id !== 9) {
+        let dark = isNight ? 0.38 : 0;
+        if (y > surfY + 6) dark = Math.max(dark, Math.min(0.68, (y - (surfY + 6)) * 0.015));
         if (dark > 0) {
           ctx.fillStyle = `rgba(0,0,0,${dark})`;
           ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
@@ -1872,10 +1912,8 @@ function render() {
     }
   }
 
-  // Animals
   entities.forEach(drawAnimal);
 
-  // Other players
   const t = performance.now() * 0.012;
   for (const id in players) {
     if (id !== myId) {
@@ -1884,7 +1922,6 @@ function render() {
     }
   }
 
-  // Local player
   const moving = Math.abs(me.vx) > 0.1;
   drawCharacterOnCtx(
     ctx, me.x * TILE, me.y * TILE, me.dir, selectedSkin,
@@ -1893,7 +1930,6 @@ function render() {
     document.getElementById("player-name").value || "Steve"
   );
 
-  // Target block outline & mining overlay
   const { bx, by, inRange } = getTargetBlock();
   if (!invOpen && inRange && bx >= 0 && bx < WORLD_W && by >= 0 && by < WORLD_H) {
     ctx.strokeStyle = "rgba(0,0,0,0.75)";
@@ -1907,7 +1943,6 @@ function render() {
 
   ctx.restore();
 
-  // Floating cursor item inside Inventory
   if (invOpen && cursorItem && TEX[cursorItem.id]) {
     ctx.drawImage(TEX[cursorItem.id], mouse.x - 16, mouse.y - 16, 32, 32);
     if (cursorItem.count > 1) {
@@ -1936,6 +1971,8 @@ async def index(request):
     return web.Response(text=HTML_PAGE, content_type="text/html")
 
 app = web.Application()
+app.on_startup.append(start_background_tasks)
+app.on_cleanup.append(cleanup_background_tasks)
 app.router.add_get("/", index)
 app.router.add_get("/ws", ws_handler)
 
