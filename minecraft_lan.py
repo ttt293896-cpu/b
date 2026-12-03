@@ -2195,6 +2195,13 @@ function tryRightClickAction() {
   }
 
   if (cur && curInfo?.block && (targetBlock === 0 || targetBlock === 9 || targetBlock === 21)) {
+    const hasAdjacentBlock = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => {
+      const nx = bx + dx, ny = by + dy;
+      if (nx < 0 || nx >= WORLD_W || ny < 0 || ny >= WORLD_H) return false;
+      const nb = world[ny][nx];
+      return nb !== 0 && nb !== 9 && nb !== 21;
+    });
+    if (!hasAdjacentBlock) return;
     if (curInfo.solid) {
       const px1 = me.x - me.w / 2, px2 = me.x + me.w / 2;
       const py1 = me.y - me.h, py2 = me.y;
