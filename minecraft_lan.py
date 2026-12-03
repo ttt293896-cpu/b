@@ -361,6 +361,11 @@ HEIGHTS_MAP = {"overworld": HEIGHTS, "nether": NETHER_HEIGHTS, "end": END_HEIGHT
 STRONGHOLD_X, STRONGHOLD_Y = 270, 86
 CHESTS = {}
 PLAYERS = {}
+WORLD_TIME = 0.0
+VILLAGE_CENTERS = [45, 138, 230, 300]
+
+def is_near_village(x):
+    return any(abs(x - vx) < 26 for vx in VILLAGE_CENTERS)
 SOCKETS = set()
 SIM_TASK = None
 
@@ -405,7 +410,7 @@ for i in range(24):
 MONSTER_TYPES = ["zombie", "spider", "skeleton", "enderman"]
 for i in range(16):
     mx = random.randint(20, WORLD_W - 20)
-    while abs(mx - SPAWN_X) < 16 or WORLD[HEIGHTS[mx]][mx] == 9:
+    while abs(mx - SPAWN_X) < 16 or is_near_village(mx) or WORLD[HEIGHTS[mx]][mx] == 9:
         mx = random.randint(20, WORLD_W - 20)
     my = find_safe_ground_y(mx, HEIGHTS[mx] - 2)
     mtype = MONSTER_TYPES[i % len(MONSTER_TYPES)]
@@ -496,13 +501,18 @@ async def apply_sand_gravity_around(bx, by):
                     await broadcast({"type": "block_update", "x": x, "y": dest_y, "val": 8})
 
 async def world_simulation_loop():
+    global WORLD_TIME
     tick = 0
     while True:
         await asyncio.sleep(0.05)
         tick += 1
+        WORLD_TIME = (WORLD_TIME + 0.05 * 0.0017) % 1.0
+        is_night = (WORLD_TIME >= 0.65)
 
         for ent in ENTITIES:
             edim = ent.get("dim", "overworld")
+            if edim == "overworld" and ent.get("hostile") and not is_night:
+                continue
             if ent["hurt_cd"] > 0:
                 ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.05)
             if ent.get("attack_cd", 0) > 0:
@@ -668,7 +678,8 @@ async def world_simulation_loop():
                 "villagers": VILLAGERS,
                 "golems": GOLEMS,
                 "crystals": END_CRYSTALS,
-                "dragon": ENDER_DRAGON
+                "dragon": ENDER_DRAGON,
+                "world_time": WORLD_TIME
             })
 
         if tick % 20 == 0:
@@ -858,7 +869,7 @@ async def ws_handler(request):
                                 edim = ent.get("dim", "overworld")
                                 if edim == "overworld":
                                     nx = random.randint(18, WORLD_W - 18)
-                                    while abs(nx - ent["x"]) < 30 or WORLD[HEIGHTS[nx]][nx] == 9:
+                                    while abs(nx - ent["x"]) < 30 or (ent.get("hostile") and is_near_village(nx)) or WORLD[HEIGHTS[nx]][nx] == 9:
                                         nx = random.randint(18, WORLD_W - 18)
                                     ent["x"] = float(nx) + 0.5
                                     ent["y"] = find_safe_ground_y(nx, HEIGHTS[nx] - 2)
@@ -1770,6 +1781,7 @@ function tryAuthAndJoin() {
       golems = msg.golems || [];
       endCrystals = msg.crystals || [];
       enderDragon = msg.dragon || null;
+      if (msg.world_time !== undefined) worldTime = msg.world_time;
       updateDragonBar();
     } else if (msg.type === "dimension_change") {
       currentDim = msg.dim;
@@ -2491,6 +2503,7 @@ function tryAttackTarget() {
 
   for (const ent of entities) {
     if ((ent.dim || "overworld") !== currentDim) continue;
+    if (currentDim === "overworld" && ent.hostile && worldTime < 0.65) continue;
     if (ent.hurt_cd > 0) continue;
     if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
       ent.hurt_cd = 0.45;
@@ -2791,6 +2804,7 @@ function update(dt) {
       if (!hit) {
         for (const ent of entities) {
           if ((ent.dim || "overworld") !== currentDim) continue;
+          if (currentDim === "overworld" && ent.hostile && worldTime < 0.65) continue;
           if (Math.hypot(ent.x - pr.x, (ent.y - 0.7) - pr.y) < 1.1) {
             if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_entity", eid: ent.id, dmg: 7 }));
             hit = true; break;
@@ -3224,7 +3238,7 @@ function render() {
     }
   }
 
-  entities.filter(e => (e.dim || "overworld") === currentDim).forEach(drawAnimal);
+  entities.filter(e => (e.dim || "overworld") === currentDim && !(currentDim === "overworld" && e.hostile && worldTime < 0.65)).forEach(drawAnimal);
 
   // Render End Crystals, Dragon Healing Beams, and Ender Dragon in The End
   if (currentDim === "end") {
