@@ -158,8 +158,8 @@ def generate_world():
                 for ry in range(max(0, base_y - 16), base_y):
                     world[ry][rx] = 0
                 world[base_y][rx] = 1  # Grass ground
-                for fy in range(base_y + 1, min(WORLD_H - 1, base_y + 8)):
-                    if world[fy][rx] in (0, 9):
+                for fy in range(base_y + 1, min(WORLD_H - 1, base_y + 16)):
+                    if world[fy][rx] in (0, 9, 4, 5, 32, 33, 21):
                         world[fy][rx] = 2 if fy <= base_y + 3 else 3
 
         # Blend terrain edges smoothly
@@ -219,7 +219,7 @@ def generate_world():
 
             # Interior furniture
             world[hs - 1][hx - 3] = 34  # Bed
-            world[hs - 1][hx + 2] = 35 if h_idx % 2 == 0 else 36  # Workstation
+            world[hs - 1][hx + 2] = 17 if h_idx % 2 == 0 else 27  # Crafting Table or Chest
             world[hs - 3][hx] = 16      # Torch
 
         for v_i, v_off in enumerate([-15, 0, 15]):
@@ -248,6 +248,7 @@ def generate_world():
     return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS, VILLAGE_HOUSES
 
 WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS, VILLAGE_HOUSES = generate_world()
+CHESTS = {}
 PLAYERS = {}
 SOCKETS = set()
 SIM_TASK = None
@@ -567,9 +568,28 @@ async def ws_handler(request):
                     by = int(data.get("y", -1))
                     bval = int(data.get("val", 0))
                     if 0 <= bx < WORLD_W and 0 <= by < WORLD_H - 1:
+                        if WORLD[by][bx] == 27 and bval == 0:
+                            CHESTS.pop(f"{bx},{by}", None)
                         WORLD[by][bx] = bval
                         await broadcast({"type": "block_update", "x": bx, "y": by, "val": bval})
                         await apply_sand_gravity_around(bx, by)
+
+                elif mtype == "open_chest":
+                    bx = int(data.get("x", -1))
+                    by = int(data.get("y", -1))
+                    key = f"{bx},{by}"
+                    if key not in CHESTS:
+                        CHESTS[key] = [None] * 27
+                    await ws.send_str(json.dumps({"type": "chest_data", "x": bx, "y": by, "slots": CHESTS[key]}))
+
+                elif mtype == "update_chest":
+                    bx = int(data.get("x", -1))
+                    by = int(data.get("y", -1))
+                    key = f"{bx},{by}"
+                    slots = data.get("slots", [None] * 27)
+                    if isinstance(slots, list) and len(slots) == 27:
+                        CHESTS[key] = slots
+                        await broadcast({"type": "chest_sync", "x": bx, "y": by, "slots": slots}, exclude=ws)
 
                 elif mtype == "hit_entity":
                     eid = data.get("eid")
@@ -826,6 +846,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <canvas id="game"></canvas>
+<canvas id="cursor-float" width="36" height="36" style="display:none; position:fixed; pointer-events:none; z-index:60; image-rendering:pixelated;"></canvas>
 
 <div id="hud">
   <div id="top-bar">
@@ -886,6 +907,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div style="font-size:12px;font-weight:bold;margin-bottom:4px;">תיק חפצים (קליק להזזה / ימני לחצי)</div>
     <div id="main-inv-grid" class="inv-grid-9"></div>
     <div id="hotbar-inv-grid" class="hotbar-grid-9"></div>
+  </div>
+</div>
+
+<!-- Chest Overlay -->
+<div id="chest-overlay" style="display:none; pointer-events:auto; position:fixed; inset:0; background:rgba(0,0,0,0.62); z-index:26; align-items:center; justify-content:center;">
+  <div class="mc-window" style="width: 476px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-weight:bold; font-size:15px;">
+      <span>תיבה (Chest) - לחיצה להעברה / Shift+לחיצה להעברה מהירה</span>
+      <span id="close-chest-x" style="cursor:pointer; font-size:18px;">✖</span>
+    </div>
+    <div id="chest-slots-grid" class="inv-grid-9" style="margin-bottom:14px;"></div>
+    <div style="font-size:12px; font-weight:bold; margin-bottom:4px;">תיק חפצים</div>
+    <div id="chest-main-inv-grid" class="inv-grid-9"></div>
+    <div id="chest-hotbar-grid" class="hotbar-grid-9"></div>
   </div>
 </div>
 
@@ -953,9 +988,7 @@ const ITEMS = {
   31: { name: "Snow Block", block: true, solid: true, hard: 0.4 },
   32: { name: "Jungle Log", block: true, solid: true, hard: 0.9, tool: "axe" },
   33: { name: "Jungle Leaves", block: true, solid: true, hard: 0.25, tool: "hoe" },
-  34: { name: "Bed", block: true, solid: true, hard: 0.5 },
-  35: { name: "WeaponSmith Workstation", block: true, solid: true, hard: 1.0 },
-  36: { name: "Kitchen Workstation", block: true, solid: true, hard: 1.0 },
+  34: { name: "Bed", block: true, solid: false, hard: 0.5 },
 
   100: { name: "Stick", stack: 64 },
   101: { name: "Raw Beef", stack: 64, food: 3, cookResult: 130 },
@@ -1088,8 +1121,7 @@ makeTex(34, g => {
   g.fillStyle = "#c22727"; g.fillRect(5, 4, 10, 8); // Red Blanket
 });
 
-makeTex(35, g => { g.fillStyle="#d35400"; g.fillRect(1,1,14,14); });
-makeTex(36, g => { g.fillStyle="#f39c12"; g.fillRect(1,1,14,14); });
+
 
 const BG_STONE = document.createElement("canvas");
 BG_STONE.width = 16; BG_STONE.height = 16;
@@ -1252,6 +1284,9 @@ let craftSize = 2;
 let cursorItem = null;
 let selectedSlot = 0;
 let invOpen = false;
+let chestOpen = false;
+let activeChestPos = null;
+let chestSlots = new Array(27).fill(null);
 let bookOpen = true;
 let bookCat = "all";
 
@@ -1357,6 +1392,17 @@ function tryAuthAndJoin() {
       takeDamage(msg.dmg);
     } else if (msg.type === "chat") {
       addChat(msg.name, msg.text);
+    } else if (msg.type === "chest_data") {
+      activeChestPos = { x: msg.x, y: msg.y };
+      chestSlots = msg.slots || new Array(27).fill(null);
+      chestOpen = true;
+      document.getElementById("chest-overlay").style.display = "flex";
+      renderChestUI();
+    } else if (msg.type === "chest_sync") {
+      if (chestOpen && activeChestPos && activeChestPos.x === msg.x && activeChestPos.y === msg.y) {
+        chestSlots = msg.slots || new Array(27).fill(null);
+        renderChestUI();
+      }
     } else if (msg.type === "trade_success") {
       giveItem(140, 1);
       addChat("כפרי", "העסקה בוצעה בהצלחה! קיבלת אמרלד.");
@@ -1612,6 +1658,122 @@ function closeInventory() {
   saveGameState();
 }
 
+function syncChestToServer() {
+  if (ws && ws.readyState === 1 && activeChestPos) {
+    ws.send(JSON.stringify({ type: "update_chest", x: activeChestPos.x, y: activeChestPos.y, slots: chestSlots }));
+  }
+}
+
+function closeChest() {
+  if (cursorItem) { giveItem(cursorItem.id, cursorItem.count); cursorItem = null; }
+  chestOpen = false;
+  activeChestPos = null;
+  document.getElementById("chest-overlay").style.display = "none";
+  renderHotbar();
+  saveGameState();
+}
+
+document.getElementById("close-chest-x").addEventListener("click", closeChest);
+
+function quickTransferToArray(srcArr, idx, dstArr) {
+  const item = srcArr[idx];
+  if (!item) return;
+  const maxS = ITEMS[item.id]?.stack || 64;
+  if (ITEMS[item.id]?.durability === undefined) {
+    for (let i = 0; i < dstArr.length && item.count > 0; i++) {
+      if (dstArr[i] && dstArr[i].id === item.id && dstArr[i].count < maxS) {
+        const add = Math.min(maxS - dstArr[i].count, item.count);
+        dstArr[i].count += add;
+        item.count -= add;
+      }
+    }
+  }
+  for (let i = 0; i < dstArr.length && item.count > 0; i++) {
+    if (!dstArr[i]) {
+      dstArr[i] = { id: item.id, count: item.count, durability: item.durability };
+      item.count = 0;
+      break;
+    }
+  }
+  if (item.count <= 0) srcArr[idx] = null;
+}
+
+function handleChestSlotClick(arr, idx, e, isChestArr) {
+  e.preventDefault();
+  if (e.shiftKey && !cursorItem) {
+    if (isChestArr) quickTransferToArray(chestSlots, idx, inv);
+    else quickTransferToArray(inv, idx, chestSlots);
+  } else {
+    const isRight = e.button === 2;
+    const cur = arr[idx];
+    if (!cursorItem) {
+      if (!cur) return;
+      if (isRight && cur.count > 1) {
+        const half = Math.ceil(cur.count / 2);
+        cursorItem = { id: cur.id, count: half, durability: cur.durability };
+        cur.count -= half;
+      } else {
+        cursorItem = cur;
+        arr[idx] = null;
+      }
+    } else {
+      if (!cur) {
+        if (isRight) {
+          arr[idx] = { id: cursorItem.id, count: 1, durability: cursorItem.durability };
+          cursorItem.count--;
+          if (cursorItem.count <= 0) cursorItem = null;
+        } else {
+          arr[idx] = cursorItem;
+          cursorItem = null;
+        }
+      } else if (cur.id === cursorItem.id && cur.durability === cursorItem.durability && ITEMS[cur.id]?.durability === undefined) {
+        const maxS = ITEMS[cur.id].stack || 64;
+        const move = isRight ? 1 : Math.min(maxS - cur.count, cursorItem.count);
+        cur.count += move;
+        cursorItem.count -= move;
+        if (cursorItem.count <= 0) cursorItem = null;
+      } else {
+        arr[idx] = cursorItem;
+        cursorItem = cur;
+      }
+    }
+  }
+  renderChestUI();
+  renderHotbar();
+  saveGameState();
+  syncChestToServer();
+}
+
+function renderChestUI() {
+  const cg = document.getElementById("chest-slots-grid");
+  cg.innerHTML = "";
+  for (let i = 0; i < 27; i++) {
+    const s = document.createElement("div");
+    s.className = "inv-slot";
+    s.appendChild(makeSlotIcon(chestSlots[i]));
+    s.onmousedown = e => handleChestSlotClick(chestSlots, i, e, true);
+    cg.appendChild(s);
+  }
+  const mg = document.getElementById("chest-main-inv-grid");
+  mg.innerHTML = "";
+  for (let i = 9; i < 36; i++) {
+    const s = document.createElement("div");
+    s.className = "inv-slot";
+    s.appendChild(makeSlotIcon(inv[i]));
+    s.onmousedown = e => handleChestSlotClick(inv, i, e, false);
+    mg.appendChild(s);
+  }
+  const hg = document.getElementById("chest-hotbar-grid");
+  hg.innerHTML = "";
+  for (let i = 0; i < 9; i++) {
+    const s = document.createElement("div");
+    s.className = "inv-slot";
+    s.appendChild(makeSlotIcon(inv[i]));
+    s.onmousedown = e => handleChestSlotClick(inv, i, e, false);
+    hg.appendChild(s);
+  }
+}
+
 document.getElementById("toggle-book-btn").addEventListener("click", () => {
   bookOpen = !bookOpen;
   document.getElementById("recipe-book-panel").style.display = bookOpen ? "flex" : "none";
@@ -1806,13 +1968,18 @@ window.addEventListener("keydown", e => {
     }
   }
 
+  if (chestOpen && (e.code === "KeyE" || e.code === "Escape")) {
+    e.preventDefault();
+    closeChest();
+    return;
+  }
   if (e.code === "KeyE" || (e.code === "Escape" && invOpen)) {
     e.preventDefault();
     if (invOpen) closeInventory();
     else openInventory(2);
     return;
   }
-  if (invOpen) return;
+  if (invOpen || chestOpen) return;
 
   if (e.code === "KeyT") {
     e.preventDefault();
@@ -1847,7 +2014,7 @@ resize();
 
 canvas.addEventListener("mousemove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 canvas.addEventListener("mousedown", e => {
-  if (!myId || invOpen) return;
+  if (!myId || invOpen || chestOpen) return;
   if (e.button === 0) {
     mouse.left = true;
     me.swing = 1.0;
@@ -1963,6 +2130,10 @@ function tryRightClickAction() {
 
   if (targetBlock === 17) {
     openInventory(3);
+    return;
+  }
+  if (targetBlock === 27) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "open_chest", x: bx, y: by }));
     return;
   }
   if (targetBlock === 18) {
@@ -2385,31 +2556,7 @@ function render() {
   const startY = Math.max(0, Math.floor(camY / TILE) - 1);
   const endY = Math.min(WORLD_H - 1, Math.ceil((camY + canvas.height) / TILE) + 1);
 
-  for (let y = startY; y <= endY; y++) {
-    for (let x = startX; x <= endX; x++) {
-      const id = world[y][x];
-      const surfY = heights[x] ?? 46;
-
-      if (y > surfY + 2 && (id === 0 || id === 16 || id === 20 || id === 21 || id === 24 || id === 25 || id === 26)) {
-        ctx.drawImage(getCaveWallTexture(x, y), x * TILE, y * TILE, TILE, TILE);
-      }
-
-      if (id !== 0 && TEX[id]) {
-        ctx.drawImage(TEX[id], x * TILE, y * TILE, TILE, TILE);
-      }
-
-      if (id !== 16 && id !== 9) {
-        let dark = isNight ? 0.38 : 0;
-        if (y > surfY + 6) dark = Math.max(dark, Math.min(0.68, (y - (surfY + 6)) * 0.015));
-        if (dark > 0) {
-          ctx.fillStyle = `rgba(0,0,0,${dark})`;
-          ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
-        }
-      }
-    }
-  }
-
-  // Render Village House background walls & windows (so players can walk inside)
+  // Render Village House background walls & windows FIRST so beds, torches, chests, etc. are visible on top!
   villageHouses.forEach(h => {
     const x0 = (h.x - 3) * TILE;
     const y0 = (h.y - 4) * TILE;
@@ -2439,6 +2586,30 @@ function render() {
     ctx.fillRect(winX + 6, winY + 6, 10, 4);
     ctx.fillRect(winX + TILE + 8, winY + 12, 8, 4);
   });
+
+  for (let y = startY; y <= endY; y++) {
+    for (let x = startX; x <= endX; x++) {
+      const id = world[y][x];
+      const surfY = heights[x] ?? 46;
+
+      if (y > surfY + 2 && (id === 0 || id === 16 || id === 20 || id === 21 || id === 24 || id === 25 || id === 26)) {
+        ctx.drawImage(getCaveWallTexture(x, y), x * TILE, y * TILE, TILE, TILE);
+      }
+
+      if (id !== 0 && TEX[id]) {
+        ctx.drawImage(TEX[id], x * TILE, y * TILE, TILE, TILE);
+      }
+
+      if (id !== 16 && id !== 9) {
+        let dark = isNight ? 0.38 : 0;
+        if (y > surfY + 6) dark = Math.max(dark, Math.min(0.68, (y - (surfY + 6)) * 0.015));
+        if (dark > 0) {
+          ctx.fillStyle = `rgba(0,0,0,${dark})`;
+          ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
+        }
+      }
+    }
+  }
 
   entities.forEach(drawAnimal);
 
@@ -2642,13 +2813,24 @@ function render() {
 
   ctx.restore();
 
-  if (invOpen && cursorItem && TEX[cursorItem.id]) {
-    ctx.drawImage(TEX[cursorItem.id], mouse.x - 16, mouse.y - 16, 32, 32);
+  const cf = document.getElementById("cursor-float");
+  if ((invOpen || chestOpen) && cursorItem && TEX[cursorItem.id]) {
+    cf.style.display = "block";
+    cf.style.left = (mouse.x - 18) + "px";
+    cf.style.top = (mouse.y - 18) + "px";
+    const cg = cf.getContext("2d");
+    cg.clearRect(0, 0, 36, 36);
+    cg.imageSmoothingEnabled = false;
+    cg.drawImage(TEX[cursorItem.id], 2, 2, 32, 32);
     if (cursorItem.count > 1) {
-      ctx.font = "bold 14px 'Courier New', monospace";
-      ctx.fillStyle = "#fff";
-      ctx.fillText(cursorItem.count, mouse.x + 8, mouse.y + 14);
+      cg.font = "bold 13px 'Courier New', monospace";
+      cg.fillStyle = "#000";
+      cg.fillText(cursorItem.count, 20, 33);
+      cg.fillStyle = "#fff";
+      cg.fillText(cursorItem.count, 19, 32);
     }
+  } else {
+    cf.style.display = "none";
   }
 }
 
