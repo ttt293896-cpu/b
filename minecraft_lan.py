@@ -77,6 +77,10 @@ def generate_world():
                     world[y][x] = 11  # Copper Ore
                 elif y > 50 and r < 0.048:
                     world[y][x] = 10  # Coal Ore
+                elif y > 54 and r < 0.075:
+                    world[y][x] = 37  # Gravel
+                elif y > 92 and r < 0.090:
+                    world[y][x] = 38  # Obsidian
                 else:
                     world[y][x] = 3   # Stone
             elif y > surf:
@@ -245,19 +249,127 @@ def generate_world():
             "hostile": False
         })
 
+    # Ruined / Starter Obsidian near x=188 (easy to find & light with Flint & Steel)
+    rx = 188
+    rs = heights[rx]
+    for ox in range(rx - 2, rx + 3):
+        world[rs][ox] = 38
+    for oy in range(rs - 4, rs):
+        world[oy][rx - 2] = 38
+        world[oy][rx + 1] = 38
+    for ox in range(rx - 2, rx + 2):
+        world[rs - 4][ox] = 38
+
+    # Stronghold & End Portal Frame underground at x=270, y=86
+    sh_x, sh_y = 270, 86
+    for sy in range(sh_y - 5, sh_y + 3):
+        for sx in range(sh_x - 8, sh_x + 9):
+            if sy == sh_y - 5 or sy == sh_y + 2 or sx == sh_x - 8 or sx == sh_x + 8:
+                world[sy][sx] = 45  # Stone Bricks
+            else:
+                world[sy][sx] = 0
+    world[sh_y + 1][sh_x - 2] = 46  # End Portal Frame
+    world[sh_y + 1][sh_x + 2] = 46  # End Portal Frame
+    world[sh_y + 1][sh_x - 6] = 16  # Torch
+    world[sh_y + 1][sh_x + 6] = 16  # Torch
+
     return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS, VILLAGE_HOUSES
 
+def generate_nether():
+    random.seed(666)
+    nw = [[0 for _ in range(WORLD_W)] for _ in range(WORLD_H)]
+    nh = [76 for _ in range(WORLD_W)]
+    h = 76
+    for x in range(WORLD_W):
+        if abs(x - SPAWN_X) < 14:
+            h = 74
+        else:
+            h += random.choice([-1, 0, 0, 1])
+            h = max(62, min(88, h))
+        nh[x] = h
+        ceil_h = 16 + (x * 7) % 7
+        for y in range(WORLD_H):
+            if y == 0 or y == WORLD_H - 1:
+                nw[y][x] = 14
+            elif y <= ceil_h:
+                nw[y][x] = 40  # Netherrack ceiling
+            elif y >= h:
+                if h >= 82 and y <= 86:
+                    nw[y][x] = 41  # Soul Sand shore
+                else:
+                    nw[y][x] = 40  # Netherrack
+            elif y >= 84:
+                nw[y][x] = 42  # Lava ocean
+        if nw[h][x] == 41 and random.random() < 0.14:
+            nw[h - 1][x] = 43  # Soul Fire
+
+    # Nether Fortress (Nether Bricks 44) around x=115..165
+    for fx in range(115, 166):
+        nw[62][fx] = 44
+        nw[63][fx] = 44
+        if fx % 10 == 0:
+            for py in range(64, 92):
+                nw[py][fx] = 44
+                nw[py][fx + 1] = 44
+        if fx in (122, 140, 158):
+            nw[61][fx] = 43
+    return nw, nh
+
+def generate_end():
+    ew = [[0 for _ in range(WORLD_W)] for _ in range(WORLD_H)]
+    eh = [76 for _ in range(WORLD_W)]
+    # Floating End Stone Island (x=115..225)
+    for x in range(115, 226):
+        depth = 10 - abs(x - 170) // 7
+        for y in range(74, 74 + max(3, depth)):
+            ew[y][x] = 49  # End Stone
+        eh[x] = 74
+
+    # Obsidian Pillars + End Crystals
+    crystals = []
+    pillar_xs = [126, 144, 158, 182, 196, 214]
+    pillar_hs = [56, 50, 46, 48, 52, 58]
+    for i, (px, py) in enumerate(zip(pillar_xs, pillar_hs)):
+        for y in range(py, 74):
+            ew[y][px] = 38
+            ew[y][px + 1] = 38
+        crystals.append({
+            "id": f"crystal_{i}",
+            "x": float(px) + 1.0,
+            "y": float(py) - 0.5,
+            "alive": True
+        })
+
+    dragon = {
+        "x": 170.0,
+        "y": 42.0,
+        "vx": 2.6,
+        "vy": 0.4,
+        "dir": 1,
+        "hp": 200.0,
+        "max_hp": 200.0,
+        "alive": True,
+        "hurt_cd": 0.0
+    }
+    return ew, eh, crystals, dragon
+
 WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS, VILLAGE_HOUSES = generate_world()
+NETHER_WORLD, NETHER_HEIGHTS = generate_nether()
+END_WORLD, END_HEIGHTS, END_CRYSTALS, ENDER_DRAGON = generate_end()
+WORLDS = {"overworld": WORLD, "nether": NETHER_WORLD, "end": END_WORLD}
+HEIGHTS_MAP = {"overworld": HEIGHTS, "nether": NETHER_HEIGHTS, "end": END_HEIGHTS}
+STRONGHOLD_X, STRONGHOLD_Y = 270, 86
 CHESTS = {}
 PLAYERS = {}
 SOCKETS = set()
 SIM_TASK = None
 
-def is_solid_srv(bx, by):
+def is_solid_srv(bx, by, dim="overworld"):
+    w = WORLDS.get(dim, WORLD)
     if bx < 0 or bx >= WORLD_W or by < 0 or by >= WORLD_H:
         return True
-    b = WORLD[by][bx]
-    return b not in (0, 9, 16, 20, 21, 24, 25, 26, 34)
+    b = w[by][bx]
+    return b not in (0, 9, 16, 20, 21, 24, 25, 26, 34, 39, 42, 43, 48)
 
 def find_safe_ground_y(x_int, start_y=25):
     for y in range(max(1, start_y), WORLD_H - 1):
@@ -267,7 +379,7 @@ def find_safe_ground_y(x_int, start_y=25):
 
 ENTITIES = []
 ANIMAL_TYPES = ["sheep", "cow", "horse", "chicken", "pig"]
-for i in range(28):
+for i in range(24):
     ax = random.randint(18, WORLD_W - 18)
     while WORLD[HEIGHTS[ax]][ax] == 9:
         ax = random.randint(18, WORLD_W - 18)
@@ -275,7 +387,9 @@ for i in range(28):
     atype = ANIMAL_TYPES[i % len(ANIMAL_TYPES)]
     ENTITIES.append({
         "id": f"mob_{i}",
+        "dim": "overworld",
         "type": atype,
+        "hostile": False,
         "x": float(ax) + 0.5,
         "y": ay,
         "vx": 0.0,
@@ -285,6 +399,74 @@ for i in range(28):
         "max_hp": 10 if atype != "chicken" else 4,
         "hurt_cd": 0.0,
         "timer": random.uniform(0.4, 2.5)
+    })
+
+# Hostile Overworld Monsters (Zombie, Spider, Skeleton, Enderman)
+MONSTER_TYPES = ["zombie", "spider", "skeleton", "enderman"]
+for i in range(16):
+    mx = random.randint(20, WORLD_W - 20)
+    while abs(mx - SPAWN_X) < 16 or WORLD[HEIGHTS[mx]][mx] == 9:
+        mx = random.randint(20, WORLD_W - 20)
+    my = find_safe_ground_y(mx, HEIGHTS[mx] - 2)
+    mtype = MONSTER_TYPES[i % len(MONSTER_TYPES)]
+    hp = 40 if mtype == "enderman" else 20
+    ENTITIES.append({
+        "id": f"hostile_{i}",
+        "dim": "overworld",
+        "type": mtype,
+        "hostile": True,
+        "x": float(mx) + 0.5,
+        "y": my,
+        "vx": 0.0,
+        "vy": 0.0,
+        "dir": random.choice([-1, 1]),
+        "hp": hp,
+        "max_hp": hp,
+        "hurt_cd": 0.0,
+        "attack_cd": 0.0,
+        "timer": random.uniform(0.4, 2.5)
+    })
+
+# Nether Mobs (Blazes + Striders)
+for i in range(10):
+    bx = random.randint(115, 165) if i < 7 else random.randint(40, WORLD_W - 40)
+    by = 59.0 if i < 7 else float(NETHER_HEIGHTS[bx])
+    mtype = "blaze" if i < 7 else "strider"
+    ENTITIES.append({
+        "id": f"nether_mob_{i}",
+        "dim": "nether",
+        "type": mtype,
+        "hostile": (mtype == "blaze"),
+        "x": float(bx) + 0.5,
+        "y": by,
+        "vx": 0.0,
+        "vy": 0.0,
+        "dir": random.choice([-1, 1]),
+        "hp": 20,
+        "max_hp": 20,
+        "hurt_cd": 0.0,
+        "attack_cd": 0.0,
+        "timer": random.uniform(0.5, 2.0)
+    })
+
+# Endermen in The End
+for i in range(6):
+    ex = random.randint(122, 218)
+    ENTITIES.append({
+        "id": f"end_mob_{i}",
+        "dim": "end",
+        "type": "enderman",
+        "hostile": True,
+        "x": float(ex) + 0.5,
+        "y": 74.0,
+        "vx": 0.0,
+        "vy": 0.0,
+        "dir": random.choice([-1, 1]),
+        "hp": 40,
+        "max_hp": 40,
+        "hurt_cd": 0.0,
+        "attack_cd": 0.0,
+        "timer": random.uniform(0.5, 2.0)
     })
 
 async def broadcast(msg_dict, exclude=None):
@@ -320,29 +502,62 @@ async def world_simulation_loop():
         tick += 1
 
         for ent in ENTITIES:
+            edim = ent.get("dim", "overworld")
             if ent["hurt_cd"] > 0:
                 ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.05)
+            if ent.get("attack_cd", 0) > 0:
+                ent["attack_cd"] = max(0.0, ent["attack_cd"] - 0.05)
 
-            ent["timer"] -= 0.05
-            if ent["timer"] <= 0:
-                ent["timer"] = random.uniform(1.2, 4.0)
-                choice = random.choice(["idle", "walk", "walk", "walk"])
-                if choice == "idle":
-                    ent["vx"] = 0.0
+            target_p = None
+            target_pid = None
+            min_d = 999
+            for pid, p in PLAYERS.items():
+                if p.get("dim", "overworld") == edim:
+                    d = math.hypot(p["x"] - ent["x"], p["y"] - ent["y"])
+                    if d < min_d:
+                        min_d = d
+                        target_p = p
+                        target_pid = pid
+
+            if ent.get("hostile") and target_p and min_d < 12.0:
+                ent["dir"] = 1 if target_p["x"] > ent["x"] else -1
+                if ent["type"] == "blaze":
+                    ent["vx"] = ent["dir"] * 1.1 if min_d > 5.0 else 0.0
+                    if min_d < 10.0 and ent.get("attack_cd", 0) <= 0:
+                        ent["attack_cd"] = 2.0
+                        await broadcast({"type": "mob_hit_player", "target_id": target_pid, "dmg": 3})
                 else:
-                    ent["dir"] = random.choice([-1, 1])
-                    speed = 1.8 if ent["type"] == "horse" else 1.0
-                    ent["vx"] = ent["dir"] * speed
+                    spd = 2.1 if ent["type"] == "spider" else (2.4 if ent["type"] == "enderman" else 1.5)
+                    ent["vx"] = ent["dir"] * spd
+                    if min_d < 1.3 and ent.get("attack_cd", 0) <= 0:
+                        ent["attack_cd"] = 1.2
+                        dmg = 4 if ent["type"] == "enderman" else 2
+                        await broadcast({"type": "mob_hit_player", "target_id": target_pid, "dmg": dmg})
+            else:
+                ent["timer"] -= 0.05
+                if ent["timer"] <= 0:
+                    ent["timer"] = random.uniform(1.2, 4.0)
+                    choice = random.choice(["idle", "walk", "walk", "walk"])
+                    if choice == "idle":
+                        ent["vx"] = 0.0
+                    else:
+                        ent["dir"] = random.choice([-1, 1])
+                        speed = 1.8 if ent["type"] == "horse" else 1.0
+                        ent["vx"] = ent["dir"] * speed
 
-            ent["vy"] = min(16.0, ent["vy"] + 2.0)
+            if ent["type"] == "blaze":
+                ent["vy"] = math.sin(tick * 0.15) * 0.8
+            else:
+                ent["vy"] = min(16.0, ent["vy"] + 2.0)
+
             nx = ent["x"] + ent["vx"] * 0.05
             bx = int(math.floor(nx + (0.35 if ent["vx"] > 0 else -0.35)))
             by_feet = int(math.floor(ent["y"] - 0.1))
             by_head = int(math.floor(ent["y"] - 1.1))
 
             if 4 <= bx < WORLD_W - 4:
-                if is_solid_srv(bx, by_feet):
-                    if not is_solid_srv(bx, by_feet - 1) and not is_solid_srv(bx, by_head - 1):
+                if is_solid_srv(bx, by_feet, edim):
+                    if not is_solid_srv(bx, by_feet - 1, edim) and not is_solid_srv(bx, by_head - 1, edim):
                         ent["vy"] = -7.8
                     else:
                         ent["vx"] = -ent["vx"]
@@ -353,11 +568,29 @@ async def world_simulation_loop():
             ny = ent["y"] + ent["vy"] * 0.05
             by_ground = int(math.floor(ny))
             bx_cur = int(math.floor(ent["x"]))
-            if ent["vy"] > 0 and is_solid_srv(bx_cur, by_ground):
+            if ent["type"] != "blaze" and ent["vy"] > 0 and is_solid_srv(bx_cur, by_ground, edim):
                 ent["y"] = float(by_ground)
                 ent["vy"] = 0.0
             else:
-                ent["y"] = ny
+                ent["y"] = max(5.0, min(float(WORLD_H - 3), ny))
+
+        # Ender Dragon simulation & End Crystal healing
+        if ENDER_DRAGON["alive"]:
+            if ENDER_DRAGON["hurt_cd"] > 0:
+                ENDER_DRAGON["hurt_cd"] = max(0.0, ENDER_DRAGON["hurt_cd"] - 0.05)
+            ENDER_DRAGON["x"] += ENDER_DRAGON["vx"] * 0.05
+            ENDER_DRAGON["y"] = 44.0 + math.sin(tick * 0.05) * 10.0
+            if ENDER_DRAGON["x"] < 122:
+                ENDER_DRAGON["vx"] = abs(ENDER_DRAGON["vx"])
+                ENDER_DRAGON["dir"] = 1
+            elif ENDER_DRAGON["x"] > 218:
+                ENDER_DRAGON["vx"] = -abs(ENDER_DRAGON["vx"])
+                ENDER_DRAGON["dir"] = -1
+
+            # Heal from nearest alive End Crystal
+            alive_crystals = [c for c in END_CRYSTALS if c["alive"]]
+            if alive_crystals and ENDER_DRAGON["hp"] < ENDER_DRAGON["max_hp"]:
+                ENDER_DRAGON["hp"] = min(ENDER_DRAGON["max_hp"], ENDER_DRAGON["hp"] + 0.18)
 
         for v in VILLAGERS:
             v["timer"] -= 0.05
@@ -433,7 +666,9 @@ async def world_simulation_loop():
                 "type": "world_sync",
                 "entities": ENTITIES,
                 "villagers": VILLAGERS,
-                "golems": GOLEMS
+                "golems": GOLEMS,
+                "crystals": END_CRYSTALS,
+                "dragon": ENDER_DRAGON
             })
 
         if tick % 20 == 0:
@@ -523,6 +758,7 @@ async def ws_handler(request):
                         "held": 0,
                         "swing": 0,
                         "hp": 20,
+                        "dim": "overworld",
                         "armor": [a["id"] if a else 0 for a in u_data.get("armor", [0,0,0,0])]
                     }
                     await ws.send_str(json.dumps({
@@ -567,12 +803,15 @@ async def ws_handler(request):
                     bx = int(data.get("x", -1))
                     by = int(data.get("y", -1))
                     bval = int(data.get("val", 0))
+                    pdim = PLAYERS.get(pid, {}).get("dim", "overworld")
+                    w = WORLDS.get(pdim, WORLD)
                     if 0 <= bx < WORLD_W and 0 <= by < WORLD_H - 1:
-                        if WORLD[by][bx] == 27 and bval == 0:
-                            CHESTS.pop(f"{bx},{by}", None)
-                        WORLD[by][bx] = bval
-                        await broadcast({"type": "block_update", "x": bx, "y": by, "val": bval})
-                        await apply_sand_gravity_around(bx, by)
+                        if w[by][bx] == 27 and bval == 0:
+                            CHESTS.pop(f"{pdim}:{bx},{by}", None)
+                        w[by][bx] = bval
+                        await broadcast({"type": "block_update", "dim": pdim, "x": bx, "y": by, "val": bval})
+                        if pdim == "overworld":
+                            await apply_sand_gravity_around(bx, by)
 
                 elif mtype == "open_chest":
                     bx = int(data.get("x", -1))
@@ -607,14 +846,29 @@ async def ws_handler(request):
                                     "cow": [(101, 2), (106, 1)],
                                     "pig": [(102, 2)],
                                     "chicken": [(104, 1), (107, 1)],
-                                    "horse": [(106, 2)]
+                                    "horse": [(106, 2)],
+                                    "spider": [(151, 2)],
+                                    "skeleton": [(152, 3)],
+                                    "zombie": [(112, 1)],
+                                    "enderman": [(156, 1)],
+                                    "blaze": [(154, 1)],
+                                    "strider": [(151, 1)]
                                 }.get(ent["type"], [])
                                 await ws.send_str(json.dumps({"type": "mob_drops", "drops": drops}))
-                                nx = random.randint(18, WORLD_W - 18)
-                                while abs(nx - ent["x"]) < 30 or WORLD[HEIGHTS[nx]][nx] == 9:
+                                edim = ent.get("dim", "overworld")
+                                if edim == "overworld":
                                     nx = random.randint(18, WORLD_W - 18)
-                                ent["x"] = float(nx) + 0.5
-                                ent["y"] = find_safe_ground_y(nx, HEIGHTS[nx] - 2)
+                                    while abs(nx - ent["x"]) < 30 or WORLD[HEIGHTS[nx]][nx] == 9:
+                                        nx = random.randint(18, WORLD_W - 18)
+                                    ent["x"] = float(nx) + 0.5
+                                    ent["y"] = find_safe_ground_y(nx, HEIGHTS[nx] - 2)
+                                elif edim == "nether":
+                                    nx = random.randint(115, 165) if ent["type"] == "blaze" else random.randint(40, WORLD_W - 40)
+                                    ent["x"] = float(nx) + 0.5
+                                    ent["y"] = 59.0 if ent["type"] == "blaze" else float(NETHER_HEIGHTS[nx])
+                                else:
+                                    ent["x"] = float(random.randint(122, 218)) + 0.5
+                                    ent["y"] = 74.0
                                 ent["hp"] = ent["max_hp"]
                                 ent["hurt_cd"] = 0.5
                                 await broadcast({"type": "entities", "entities": ENTITIES})
@@ -633,6 +887,75 @@ async def ws_handler(request):
                                 g["hp"] = 100
                                 g["hostile"] = False
                             break
+
+                elif mtype == "hit_crystal":
+                    cid = data.get("cid")
+                    for c in END_CRYSTALS:
+                        if c["id"] == cid and c["alive"]:
+                            c["alive"] = False
+                            await broadcast({"type": "chat", "name": "הסוף", "text": "קריסטל סוף הושמד!"})
+                            break
+
+                elif mtype == "hit_dragon":
+                    dmg = float(data.get("dmg", 6))
+                    if ENDER_DRAGON["alive"] and ENDER_DRAGON["hurt_cd"] <= 0:
+                        ENDER_DRAGON["hp"] = max(0.0, ENDER_DRAGON["hp"] - dmg)
+                        ENDER_DRAGON["hurt_cd"] = 0.25
+                        if ENDER_DRAGON["hp"] <= 0:
+                            ENDER_DRAGON["alive"] = False
+                            END_WORLD[73][170] = 50  # Dragon Egg
+                            END_WORLD[73][168] = 48  # Exit End Portal
+                            END_WORLD[73][169] = 48
+                            await broadcast({"type": "block_update", "dim": "end", "x": 170, "y": 73, "val": 50})
+                            await broadcast({"type": "block_update", "dim": "end", "x": 168, "y": 73, "val": 48})
+                            await broadcast({"type": "block_update", "dim": "end", "x": 169, "y": 73, "val": 48})
+                            await broadcast({"type": "chat", "name": "ניצחון!", "text": "הדרקון הובס!! ביצת הדרקון ושער היציאה הופיעו במרכז האי!"})
+
+                elif mtype == "enter_portal" and pid in PLAYERS:
+                    ptype = data.get("portal")  # "nether" or "end"
+                    cur_dim = PLAYERS[pid].get("dim", "overworld")
+                    if ptype == "nether":
+                        new_dim = "nether" if cur_dim == "overworld" else "overworld"
+                        sx = int(PLAYERS[pid]["x"])
+                        sx = max(20, min(WORLD_W - 20, sx))
+                        if new_dim == "nether":
+                            sy = float(min(74, NETHER_HEIGHTS[sx]))
+                            # Ensure return portal platform in Nether
+                            px = sx
+                            py = int(sy)
+                            for ox in range(px - 2, px + 3):
+                                NETHER_WORLD[py][ox] = 38
+                            for oy in range(py - 4, py):
+                                NETHER_WORLD[oy][px - 2] = 38
+                                NETHER_WORLD[oy][px + 2] = 38
+                                for ix in range(px - 1, px + 2):
+                                    NETHER_WORLD[oy][ix] = 39
+                            for ox in range(px - 2, px + 3):
+                                NETHER_WORLD[py - 4][ox] = 38
+                            sx_out, sy_out = float(px), float(py)
+                        else:
+                            sx_out = float(sx) + 0.5
+                            sy_out = float(HEIGHTS[sx])
+                    else:
+                        if cur_dim != "end":
+                            new_dim = "end"
+                            sx_out, sy_out = 170.5, 73.0
+                        else:
+                            new_dim = "overworld"
+                            sx_out, sy_out = float(SPAWN_X) + 0.5, float(SPAWN_Y)
+
+                    PLAYERS[pid]["dim"] = new_dim
+                    PLAYERS[pid]["x"] = sx_out
+                    PLAYERS[pid]["y"] = sy_out
+                    await ws.send_str(json.dumps({
+                        "type": "dimension_change",
+                        "dim": new_dim,
+                        "world": WORLDS[new_dim],
+                        "heights": HEIGHTS_MAP[new_dim],
+                        "spawn": {"x": sx_out, "y": sy_out},
+                        "crystals": END_CRYSTALS,
+                        "dragon": ENDER_DRAGON
+                    }))
 
                 elif mtype == "trade_villager":
                     await ws.send_str(json.dumps({"type": "trade_success"}))
@@ -849,6 +1172,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <canvas id="cursor-float" width="36" height="36" style="display:none; position:fixed; pointer-events:none; z-index:60; image-rendering:pixelated;"></canvas>
 
 <div id="hud">
+  <div id="dragon-bar-wrap" style="display:none; position:absolute; top:12px; left:50%; transform:translateX(-50%); width:380px; text-align:center; z-index:10;">
+    <div style="font-weight:bold; font-size:14px; color:#f0a8ff; text-shadow:2px 2px 0 #000; margin-bottom:4px;">Ender Dragon</div>
+    <div style="width:100%; height:14px; background:#222; border:2px solid #000;">
+      <div id="dragon-bar-fill" style="width:100%; height:100%; background:linear-gradient(90deg, #b829ff, #ff4df0);"></div>
+    </div>
+  </div>
   <div id="top-bar">
     <div class="tag-box" id="player-list"></div>
     <div class="tag-box">
@@ -989,6 +1318,20 @@ const ITEMS = {
   32: { name: "Jungle Log", block: true, solid: true, hard: 0.9, tool: "axe" },
   33: { name: "Jungle Leaves", block: true, solid: true, hard: 0.25, tool: "hoe" },
   34: { name: "Bed", block: true, solid: false, hard: 0.5 },
+  37: { name: "Gravel", block: true, solid: true, hard: 0.55, tool: "shovel", chanceDrop: { id: 150, chance: 0.45 } },
+  38: { name: "Obsidian", block: true, solid: true, hard: 4.0, tool: "pickaxe", minTier: 5 },
+  39: { name: "Nether Portal", block: true, solid: false, light: true, hard: 9999 },
+  40: { name: "Netherrack", block: true, solid: true, hard: 0.4, tool: "pickaxe", minTier: 1 },
+  41: { name: "Soul Sand", block: true, solid: true, hard: 0.5, tool: "shovel" },
+  42: { name: "Lava", block: true, solid: false, liquid: true, light: true },
+  43: { name: "Soul Fire", block: true, solid: false, light: true, hard: 0.1 },
+  44: { name: "Nether Bricks", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  45: { name: "Stone Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  46: { name: "End Portal Frame", block: true, solid: true, hard: 9999 },
+  47: { name: "Filled End Frame", block: true, solid: true, light: true, hard: 9999 },
+  48: { name: "End Portal", block: true, solid: false, light: true, hard: 9999 },
+  49: { name: "End Stone", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  50: { name: "Dragon Egg", block: true, solid: true, light: true, hard: 1.0 },
 
   100: { name: "Stick", stack: 64 },
   101: { name: "Raw Beef", stack: 64, food: 3, cookResult: 130 },
@@ -1009,6 +1352,15 @@ const ITEMS = {
   122: { name: "Empty Bucket", stack: 16 },
   123: { name: "Water Bucket", stack: 1 },
   140: { name: "Emerald", stack: 64 },
+  150: { name: "Flint", stack: 64 },
+  151: { name: "String", stack: 64 },
+  152: { name: "Arrow", stack: 64 },
+  153: { name: "Flint and Steel", stack: 1, durability: 64 },
+  154: { name: "Blaze Rod", stack: 64 },
+  155: { name: "Blaze Powder", stack: 64 },
+  156: { name: "Ender Pearl", stack: 16 },
+  157: { name: "Eye of Ender", stack: 64 },
+  250: { name: "Bow", toolType: "bow", stack: 1, durability: 384 },
 
   130: { name: "Steak", stack: 64, food: 8 },
   131: { name: "Cooked Porkchop", stack: 64, food: 8 },
@@ -1177,6 +1529,39 @@ makeTex(121, g => { g.fillStyle="#deb83c"; for(let i=0;i<9;i++) g.fillRect(3+i,1
 makeTex(122, g => { g.fillStyle="#9aa1a6"; g.fillRect(3,4,10,9); g.fillStyle="#444"; g.fillRect(5,4,6,2); });
 makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2b7fff"; g.fillRect(4,5,8,3); });
 makeTex(140, g => { g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); });
+makeTex(37, g => { g.fillStyle="#7e7a7a"; g.fillRect(0,0,16,16); noise(g,["#636060","#969292","#4f4c4c"],55,2); });
+makeTex(38, g => { g.fillStyle="#140e1f"; g.fillRect(0,0,16,16); noise(g,["#281842","#0c0814","#3c2463"],55,2); });
+makeTex(39, g => { g.fillStyle="rgba(148,40,245,0.78)"; g.fillRect(0,0,16,16); g.fillStyle="rgba(215,120,255,0.65)"; g.fillRect(3,2,4,12); g.fillRect(9,4,4,10); });
+makeTex(40, g => { g.fillStyle="#6b2525"; g.fillRect(0,0,16,16); noise(g,["#521a1a","#873232","#421414"],55,2); });
+makeTex(41, g => { g.fillStyle="#4d3b2e"; g.fillRect(0,0,16,16); noise(g,["#3b2c22","#614b3c","#2b2019"],45,2); });
+makeTex(42, g => { g.fillStyle="#e85810"; g.fillRect(0,0,16,16); g.fillStyle="#ff9922"; g.fillRect(1,2,6,3); g.fillRect(9,9,5,3); g.fillStyle="#ffe066"; g.fillRect(3,3,2,1); });
+makeTex(43, g => { g.fillStyle="#33e6ff"; g.fillRect(3,6,10,10); g.fillStyle="#b8fbff"; g.fillRect(5,3,6,9); g.fillRect(7,1,2,4); });
+makeTex(44, g => { g.fillStyle="#38181f"; g.fillRect(0,0,16,16); g.fillStyle="#240e13"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(45, g => { g.fillStyle="#787878"; g.fillRect(0,0,16,16); g.fillStyle="#525252"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); g.fillRect(7,0,1,4); g.fillRect(3,4,1,4); g.fillRect(11,8,1,4); });
+makeTex(46, g => { g.fillStyle="#3b6e66"; g.fillRect(0,0,16,16); g.fillStyle="#d6cf96"; g.fillRect(0,6,16,10); g.fillStyle="#1e3d38"; g.fillRect(4,2,8,4); });
+makeTex(47, g => { g.drawImage(TEX[46],0,0); g.fillStyle="#39e68a"; g.fillRect(5,2,6,4); });
+makeTex(48, g => { g.fillStyle="#060412"; g.fillRect(0,0,16,16); g.fillStyle="#2ee6c5"; g.fillRect(3,4,2,2); g.fillRect(10,10,2,2); g.fillStyle="#9b4dff"; g.fillRect(11,3,2,2); });
+makeTex(49, g => { g.fillStyle="#dcd99c"; g.fillRect(0,0,16,16); noise(g,["#c7c383","#ece9b5"],40,2); });
+makeTex(50, g => { g.fillStyle="#120c1c"; g.fillRect(4,3,8,13); g.fillRect(5,1,6,2); g.fillStyle="#9e3dff"; g.fillRect(6,5,2,2); g.fillRect(9,9,2,2); });
+
+// Flint (black triangle from gravel)
+makeTex(150, g => { g.fillStyle="#1c1c1e"; for(let y=0;y<10;y++){ const w=Math.max(2,y+1); g.fillRect(8-Math.floor(w/2), 3+y, w, 1); } g.fillStyle="#45454d"; g.fillRect(7,5,2,4); });
+// String
+makeTex(151, g => { g.fillStyle="#efefef"; for(let i=0;i<10;i++) g.fillRect(3+i,12-i,2,1); g.fillRect(4,12,8,1); });
+// Arrow
+makeTex(152, g => { g.fillStyle="#7a5832"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,2,1); g.fillStyle="#2b2b2b"; g.fillRect(10,2,4,4); g.fillStyle="#fff"; g.fillRect(2,11,3,3); });
+// Flint & Steel
+makeTex(153, g => { g.fillStyle="#c8c8c8"; g.fillRect(3,4,6,8); g.clearRect(5,6,2,4); g.fillStyle="#222"; g.fillRect(9,8,4,4); g.fillStyle="#ff8800"; g.fillRect(9,5,2,2); });
+// Blaze Rod (yellow stick)
+makeTex(154, g => { g.fillStyle="#ffaa00"; for(let i=0;i<11;i++) g.fillRect(3+i,13-i,2,2); g.fillStyle="#ffee55"; for(let i=2;i<9;i++) g.fillRect(3+i,13-i,1,1); });
+// Blaze Powder
+makeTex(155, g => { g.fillStyle="#ff7700"; g.fillRect(4,5,8,7); g.fillStyle="#ffdd33"; g.fillRect(5,6,5,4); });
+// Ender Pearl
+makeTex(156, g => { g.fillStyle="#0e4a40"; g.fillRect(4,4,8,8); g.fillStyle="#2bd9b9"; g.fillRect(5,5,5,5); g.fillStyle="#b5fff1"; g.fillRect(6,6,2,2); });
+// Eye of Ender
+makeTex(157, g => { g.drawImage(TEX[156],0,0); g.fillStyle="#a8ff78"; g.fillRect(6,5,4,6); g.fillStyle="#111"; g.fillRect(7,6,2,4); });
+// Bow
+makeTex(250, g => { g.fillStyle="#7a5832"; g.fillRect(9,2,2,3); g.fillRect(11,5,2,6); g.fillRect(9,11,2,3); g.fillStyle="#ddd"; g.fillRect(8,3,1,10); });
 
 makeTex(130, g => { g.fillStyle="#6e2d1a"; g.fillRect(3,4,10,8); g.fillStyle="#d99368"; g.fillRect(4,5,3,2); });
 makeTex(131, g => { g.fillStyle="#9c5e48"; g.fillRect(3,4,10,8); g.fillStyle="#e0b4a4"; g.fillRect(5,5,6,2); });
@@ -1262,7 +1647,13 @@ const RECIPES = [
   { out: 321, count: 1, cat: "armor", req: { 113: 5 }, size: 3, desc: "קסדת יהלום (5 יהלומים)" },
   { out: 322, count: 1, cat: "armor", req: { 113: 8 }, size: 3, desc: "שריון גוף יהלום (8 יהלומים)" },
   { out: 323, count: 1, cat: "armor", req: { 113: 7 }, size: 3, desc: "מכנסי יהלום (7 יהלומים)" },
-  { out: 324, count: 1, cat: "armor", req: { 113: 4 }, size: 3, desc: "מגפי יהלום (4 יהלומים)" }
+  { out: 324, count: 1, cat: "armor", req: { 113: 4 }, size: 3, desc: "מגפי יהלום (4 יהלומים)" },
+
+  { out: 153, count: 1, cat: "tools", req: { 112: 1, 150: 1 }, size: 2, desc: "מצית / Flint & Steel (1 ברזל + 1 צור)" },
+  { out: 250, count: 1, cat: "tools", req: { 151: 3, 100: 3 }, size: 3, desc: "קשת / Bow (3 חוטים + 3 מקלות)" },
+  { out: 152, count: 4, cat: "tools", req: { 150: 1, 100: 1, 107: 1 }, size: 2, desc: "4x חצים (1 צור + 1 מקל + 1 נוצה)" },
+  { out: 155, count: 2, cat: "blocks", req: { 154: 1 }, size: 2, desc: "2x אבקת בלייז (1 מקל בלייז)" },
+  { out: 157, count: 1, cat: "tools", req: { 155: 1, 156: 1 }, size: 2, desc: "עין אנדר / Eye of Ender (1 אבקת בלייז + 1 פנינת אנדר)" }
 ];
 
 let ws = null;
@@ -1287,6 +1678,11 @@ let invOpen = false;
 let chestOpen = false;
 let activeChestPos = null;
 let chestSlots = new Array(27).fill(null);
+let currentDim = "overworld";
+let endCrystals = [];
+let enderDragon = null;
+let projectiles = [];
+let portalCooldown = 0;
 let bookOpen = true;
 let bookCat = "all";
 
@@ -1372,6 +1768,25 @@ function tryAuthAndJoin() {
       entities = msg.entities || [];
       villagers = msg.villagers || [];
       golems = msg.golems || [];
+      endCrystals = msg.crystals || [];
+      enderDragon = msg.dragon || null;
+      updateDragonBar();
+    } else if (msg.type === "dimension_change") {
+      currentDim = msg.dim;
+      world = msg.world;
+      heights = msg.heights;
+      me.x = msg.spawn.x;
+      me.y = msg.spawn.y;
+      me.vx = 0; me.vy = 0; me.fallStartY = me.y;
+      endCrystals = msg.crystals || [];
+      enderDragon = msg.dragon || null;
+      projectiles = [];
+      portalCooldown = 2.5;
+      updateDragonBar();
+      const dNames = { overworld: "העולם הרגיל", nether: "הנדר (Nether)", end: "הסוף (The End)" };
+      addChat("שער", `עברת אל ${dNames[currentDim] || currentDim}!`);
+    } else if (msg.type === "mob_hit_player" && msg.target_id === myId) {
+      takeDamage(msg.dmg);
     } else if (msg.type === "player_join") {
       players[msg.player.id] = msg.player;
       addChat("שרת", `${msg.player.name} הצטרף לעולם`);
@@ -1385,7 +1800,7 @@ function tryAuthAndJoin() {
         updatePlayerList();
       }
     } else if (msg.type === "block_update") {
-      if (world[msg.y]) world[msg.y][msg.x] = msg.val;
+      if ((!msg.dim || msg.dim === currentDim) && world[msg.y]) world[msg.y][msg.x] = msg.val;
     } else if (msg.type === "mob_drops") {
       (msg.drops || []).forEach(([id, cnt]) => giveItem(id, cnt));
     } else if (msg.type === "pvp_hit" && msg.target_id === myId) {
@@ -1461,6 +1876,18 @@ function takeDamage(rawDmg) {
     renderHotbar();
     renderStatusBars();
     if (invOpen) renderInventoryUI();
+  }
+}
+
+function updateDragonBar() {
+  const wrap = document.getElementById("dragon-bar-wrap");
+  const fill = document.getElementById("dragon-bar-fill");
+  if (!wrap || !fill) return;
+  if (currentDim === "end" && enderDragon && enderDragon.alive) {
+    wrap.style.display = "block";
+    fill.style.width = Math.max(0, (enderDragon.hp / enderDragon.max_hp) * 100) + "%";
+  } else {
+    wrap.style.display = "none";
   }
 }
 
@@ -2063,6 +2490,7 @@ function tryAttackTarget() {
   }
 
   for (const ent of entities) {
+    if ((ent.dim || "overworld") !== currentDim) continue;
     if (ent.hurt_cd > 0) continue;
     if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
       ent.hurt_cd = 0.45;
@@ -2158,6 +2586,86 @@ function tryRightClickAction() {
     return;
   }
 
+  // Bow shooting
+  if (cur && cur.id === 250) {
+    let arrowSlot = -1;
+    for (let i = 0; i < 36; i++) {
+      if (inv[i] && inv[i].id === 152 && inv[i].count > 0) { arrowSlot = i; break; }
+    }
+    if (arrowSlot === -1) {
+      addChat("קשת", "אין לך חצים בתיק! צור חץ מצור (גראבל) + מקל + נוצה.");
+      return;
+    }
+    inv[arrowSlot].count--;
+    if (inv[arrowSlot].count <= 0) inv[arrowSlot] = null;
+    damageSelectedItem();
+    renderHotbar();
+    const { wx, wy } = getTargetBlock();
+    const dx = wx - me.x, dy = wy - (me.y - 1.2);
+    const len = Math.max(0.1, Math.hypot(dx, dy));
+    projectiles.push({ type: "arrow", x: me.x, y: me.y - 1.2, vx: (dx / len) * 24, vy: (dy / len) * 24 - 2.0, life: 4.0 });
+    me.swing = 1.0;
+    return;
+  }
+
+  // Eye of Ender (157): activate End Portal Frame or fly toward Stronghold
+  if (cur && cur.id === 157) {
+    if (inRange && targetBlock === 46) {
+      world[by][bx] = 47;
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 47 }));
+      cur.count--;
+      if (cur.count <= 0) inv[selectedSlot] = null;
+      renderHotbar(); saveGameState();
+      // Open End Portal between frames
+      for (let fx = bx - 4; fx <= bx + 4; fx++) {
+        if (fx >= 0 && fx < WORLD_W && world[by][fx] === 47 && fx !== bx) {
+          const minX = Math.min(bx, fx) + 1, maxX = Math.max(bx, fx) - 1;
+          for (let px = minX; px <= maxX; px++) {
+            world[by][px] = 48;
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: px, y: by, val: 48 }));
+          }
+          addChat("שער הסוף", "שער הדרקון נפתח!! קפוץ לתוך השער!");
+        }
+      }
+      return;
+    }
+    const dirX = 270 > me.x ? 1 : -1;
+    const dist = Math.round(Math.hypot(270 - me.x, 86 - me.y));
+    projectiles.push({ type: "eye", x: me.x, y: me.y - 1.4, vx: dirX * 5.0, vy: -3.5, life: 2.5 });
+    addChat("עין אנדר", `שער הדרקון נמצא ${dirX > 0 ? "ימינה" : "שמאלה"} בעומק האדמה (מרחק: ${dist} בלוקים, X=270, Y=44).`);
+    return;
+  }
+
+  // Flint & Steel (153): ignite Nether Portal inside Obsidian frame
+  if (cur && cur.id === 153 && inRange && targetBlock === 0) {
+    let hasObsidianNear = false;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (world[by + dy]?.[bx + dx] === 38) hasObsidianNear = true;
+      }
+    }
+    if (hasObsidianNear) {
+      // Fill connected air interior bounded by obsidian (up to 3x4)
+      for (let py = by - 2; py <= by + 2; py++) {
+        for (let px = bx - 1; px <= bx + 1; px++) {
+          if (world[py]?.[px] === 0) {
+            const leftObs = world[py]?.[px - 1] === 38 || world[py]?.[px - 2] === 38;
+            const rightObs = world[py]?.[px + 1] === 38 || world[py]?.[px + 2] === 38;
+            const upObs = world[py - 1]?.[px] === 38 || world[py - 2]?.[px] === 38 || world[py - 3]?.[px] === 38;
+            const downObs = world[py + 1]?.[px] === 38 || world[py + 2]?.[px] === 38 || world[py + 3]?.[px] === 38;
+            if (leftObs && rightObs && upObs && downObs) {
+              world[py][px] = 39;
+              if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: px, y: py, val: 39 }));
+            }
+          }
+        }
+      }
+      damageSelectedItem();
+      me.swing = 1.0;
+      return;
+    }
+  }
+
   if (cur && cur.id === 122 && targetBlock === 9) {
     inv[selectedSlot] = { id: 123, count: 1 };
     world[by][bx] = 0;
@@ -2242,6 +2750,62 @@ let lastNetSend = 0;
 function update(dt) {
   if (!myId || !world.length) return;
   worldTime = (worldTime + dt * 0.0017) % 1;
+  if (portalCooldown > 0) portalCooldown = Math.max(0, portalCooldown - dt);
+
+  // Check if player is standing in a Portal (39=Nether, 48=End) or Lava (42)
+  const pbx = Math.floor(me.x), pby = Math.floor(me.y - 0.5);
+  const standBlock = world[pby]?.[pbx] || 0;
+  if (portalCooldown <= 0 && (standBlock === 39 || standBlock === 48)) {
+    portalCooldown = 3.0;
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: "enter_portal", portal: standBlock === 39 ? "nether" : "end" }));
+    }
+  }
+  if (standBlock === 42 && Math.random() < dt * 2.5) {
+    takeDamage(2);
+  }
+
+  // Update arrows & Eye of Ender projectiles
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const pr = projectiles[i];
+    pr.life -= dt;
+    if (pr.type === "arrow") {
+      pr.vy += 18 * dt;
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      // Hit End Crystals
+      let hit = false;
+      if (currentDim === "end") {
+        for (const c of endCrystals) {
+          if (c.alive && Math.hypot(c.x - pr.x, (c.y - 0.5) - pr.y) < 1.2) {
+            c.alive = false;
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_crystal", cid: c.id }));
+            hit = true; break;
+          }
+        }
+        if (!hit && enderDragon && enderDragon.alive && Math.hypot(enderDragon.x - pr.x, enderDragon.y - pr.y) < 3.2) {
+          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_dragon", dmg: 12 }));
+          hit = true;
+        }
+      }
+      if (!hit) {
+        for (const ent of entities) {
+          if ((ent.dim || "overworld") !== currentDim) continue;
+          if (Math.hypot(ent.x - pr.x, (ent.y - 0.7) - pr.y) < 1.1) {
+            if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_entity", eid: ent.id, dmg: 7 }));
+            hit = true; break;
+          }
+        }
+      }
+      if (hit || isSolid(Math.floor(pr.x), Math.floor(pr.y)) || pr.life <= 0) {
+        projectiles.splice(i, 1);
+      }
+    } else {
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+      if (pr.life <= 0) projectiles.splice(i, 1);
+    }
+  }
 
   me.hungerTick += dt;
   if (me.hungerTick > 25) {
@@ -2522,9 +3086,44 @@ function drawAnimal(ent) {
     ctx.fillStyle = "#5c3519"; ctx.fillRect(-16, -14, 6, 14); ctx.fillRect(12, -14, 6, 14);
   }
 
+  else if (ent.type === "zombie") {
+    ctx.fillStyle = "#2b3d8f"; ctx.fillRect(-5, -26, 10, 26);
+    ctx.fillStyle = "#009999"; ctx.fillRect(-6, -50, 12, 24);
+    ctx.fillStyle = "#528c3e"; ctx.fillRect(-9, -68, 18, 18);
+    ctx.fillStyle = "#111"; ctx.fillRect(3, -61, 4, 3);
+    ctx.fillStyle = "#528c3e"; ctx.fillRect(2, -47, 16, 7);
+  } else if (ent.type === "skeleton") {
+    ctx.fillStyle = "#d9d9d9"; ctx.fillRect(-4, -26, 8, 26);
+    ctx.fillRect(-5, -50, 10, 24);
+    ctx.fillRect(-8, -68, 16, 18);
+    ctx.fillStyle = "#222"; ctx.fillRect(2, -61, 4, 3); ctx.fillRect(2, -55, 5, 2);
+  } else if (ent.type === "spider") {
+    ctx.fillStyle = "#1f1d24"; ctx.fillRect(-16, -18, 32, 12);
+    ctx.fillRect(10, -20, 10, 10);
+    ctx.fillStyle = "#e61919"; ctx.fillRect(16, -17, 3, 3);
+    ctx.fillStyle = "#121014"; [-14,-6,2,10].forEach(lx => ctx.fillRect(lx, -6, 3, 6));
+  } else if (ent.type === "enderman") {
+    ctx.fillStyle = "#141418"; ctx.fillRect(-4, -44, 8, 44);
+    ctx.fillRect(-6, -74, 12, 30);
+    ctx.fillRect(-8, -92, 16, 18);
+    ctx.fillRect(2, -72, 5, 36);
+    ctx.fillStyle = "#e66bff"; ctx.fillRect(2, -85, 5, 3);
+  } else if (ent.type === "blaze") {
+    ctx.fillStyle = "#ffaa00"; ctx.fillRect(-8, -44, 16, 16);
+    ctx.fillStyle = "#442200"; ctx.fillRect(2, -39, 4, 3);
+    ctx.fillStyle = "#ffdd33";
+    ctx.fillRect(-16, -40, 4, 14); ctx.fillRect(12, -36, 4, 14);
+    ctx.fillRect(-4, -24, 4, 14);
+  } else if (ent.type === "strider") {
+    ctx.fillStyle = "#b83535"; ctx.fillRect(-14, -30, 28, 18);
+    ctx.fillStyle = "#4d3838"; ctx.fillRect(-10, -12, 5, 12); ctx.fillRect(5, -12, 5, 12);
+    ctx.fillStyle = "#fff"; ctx.fillRect(-17, -28, 3, 10); ctx.fillRect(14, -28, 3, 10);
+    ctx.fillStyle = "#111"; ctx.fillRect(6, -24, 3, 3);
+  }
+
   if (ent.hurt_cd > 0) {
     ctx.fillStyle = "rgba(255, 40, 40, 0.45)";
-    ctx.fillRect(-20, -46, 42, 46);
+    ctx.fillRect(-20, -92, 42, 92);
   }
   ctx.restore();
 }
@@ -2543,14 +3142,21 @@ function render() {
   ctx.imageSmoothingEnabled = false;
 
   const isNight = worldTime >= 0.65;
-  ctx.fillStyle = isNight ? "#0d1426" : "#78a7ff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const celRatio = isNight ? (worldTime - 0.65) / 0.35 : worldTime / 0.65;
-  const celX = canvas.width * (0.1 + celRatio * 0.8);
-  const celY = 85 + Math.abs(0.5 - celRatio) * 180;
-  ctx.fillStyle = isNight ? "#e6eeff" : "#fff48f";
-  ctx.fillRect(celX, celY, 44, 44);
+  if (currentDim === "nether") {
+    ctx.fillStyle = "#194d4d";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else if (currentDim === "end") {
+    ctx.fillStyle = "#080412";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else {
+    ctx.fillStyle = isNight ? "#0d1426" : "#78a7ff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const celRatio = isNight ? (worldTime - 0.65) / 0.35 : worldTime / 0.65;
+    const celX = canvas.width * (0.1 + celRatio * 0.8);
+    const celY = 85 + Math.abs(0.5 - celRatio) * 180;
+    ctx.fillStyle = isNight ? "#e6eeff" : "#fff48f";
+    ctx.fillRect(celX, celY, 44, 44);
+  }
 
   const camX = Math.floor(me.x * TILE - canvas.width / 2);
   const camY = Math.floor(me.y * TILE - canvas.height / 2);
@@ -2564,7 +3170,7 @@ function render() {
   const endY = Math.min(WORLD_H - 1, Math.ceil((camY + canvas.height) / TILE) + 1);
 
   // Render Village House background walls & windows FIRST so beds, torches, chests, etc. are visible on top!
-  villageHouses.forEach(h => {
+  if (currentDim === "overworld") villageHouses.forEach(h => {
     const x0 = (h.x - 3) * TILE;
     const y0 = (h.y - 4) * TILE;
     const w = 7 * TILE;
@@ -2618,12 +3224,78 @@ function render() {
     }
   }
 
-  entities.forEach(drawAnimal);
+  entities.filter(e => (e.dim || "overworld") === currentDim).forEach(drawAnimal);
+
+  // Render End Crystals, Dragon Healing Beams, and Ender Dragon in The End
+  if (currentDim === "end") {
+    const pulse = Math.sin(performance.now() * 0.006) * 4;
+    endCrystals.forEach(c => {
+      if (!c.alive) return;
+      const cx = c.x * TILE, cy = c.y * TILE + pulse;
+      if (enderDragon && enderDragon.alive) {
+        ctx.strokeStyle = "rgba(205, 65, 255, 0.65)";
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 16);
+        ctx.lineTo(enderDragon.x * TILE, enderDragon.y * TILE);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#d44dff";
+      ctx.fillRect(cx - 12, cy - 28, 24, 24);
+      ctx.fillStyle = "#ffb8ff";
+      ctx.fillRect(cx - 6, cy - 22, 12, 12);
+    });
+
+    if (enderDragon && enderDragon.alive) {
+      const dx = enderDragon.x * TILE, dy = enderDragon.y * TILE;
+      const flap = Math.sin(performance.now() * 0.012) * 26;
+      ctx.save();
+      ctx.translate(dx, dy);
+      ctx.scale(enderDragon.dir || 1, 1);
+      // Wings
+      ctx.fillStyle = "#222228";
+      ctx.beginPath();
+      ctx.moveTo(-10, -10);
+      ctx.lineTo(-48, -42 + flap);
+      ctx.lineTo(10, -16);
+      ctx.closePath();
+      ctx.fill();
+      // Body & Tail
+      ctx.fillStyle = "#16161b";
+      ctx.fillRect(-34, -14, 68, 26);
+      ctx.fillRect(-70, -6, 36, 10);
+      // Head & Purple Eyes
+      ctx.fillRect(32, -22, 26, 20);
+      ctx.fillStyle = "#e040fb";
+      ctx.fillRect(46, -16, 6, 4);
+      if (enderDragon.hurt_cd > 0) {
+        ctx.fillStyle = "rgba(255,50,50,0.45)";
+        ctx.fillRect(-40, -30, 100, 50);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Render Arrows & Eye of Ender projectiles
+  projectiles.forEach(pr => {
+    const px = pr.x * TILE, py = pr.y * TILE;
+    if (pr.type === "arrow") {
+      ctx.fillStyle = "#7a5832";
+      ctx.fillRect(px - 6, py - 2, 12, 3);
+      ctx.fillStyle = "#eee";
+      ctx.fillRect(px - 8, py - 3, 3, 5);
+    } else {
+      ctx.fillStyle = "#2bd9b9";
+      ctx.fillRect(px - 6, py - 6, 12, 12);
+      ctx.fillStyle = "#a8ff78";
+      ctx.fillRect(px - 2, py - 4, 4, 8);
+    }
+  });
 
   const mobAnimT = performance.now() * 0.01;
 
   // Render Villagers (Player height: 68px, detailed face with unibrow, green eyes, big nose, crossed arms, profession hat)
-  villagers.forEach(v => {
+  if (currentDim === "overworld") villagers.forEach(v => {
     const vx = v.x * TILE;
     const vy = v.y * TILE;
     const moving = Math.abs(v.vx || 0) > 0.05;
@@ -2705,7 +3377,7 @@ function render() {
   });
 
   // Render Iron Golems (Normal Minecraft Iron Golem proportions, brow, nose, red eyes, shading, vines)
-  golems.forEach(g => {
+  if (currentDim === "overworld") golems.forEach(g => {
     const gx = g.x * TILE;
     const gy = g.y * TILE;
     const moving = Math.abs(g.vx || 0) > 0.05;
@@ -2793,7 +3465,7 @@ function render() {
 
   const t = performance.now() * 0.012;
   for (const id in players) {
-    if (id !== myId) {
+    if (id !== myId && (players[id].dim || "overworld") === currentDim) {
       const p = players[id];
       drawCharacterOnCtx(ctx, p.x * TILE, p.y * TILE, p.dir, p.skin, p.held, p.swing, p.armor, 1, t, p.name);
     }
