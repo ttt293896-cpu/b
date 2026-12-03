@@ -70,7 +70,7 @@ def generate_world():
                 if y > 102 and r < 0.014:
                     world[y][x] = 13  # Diamond Ore
                 elif y > 82 and r < 0.018:
-                    world[y][x] = 30  # Emerald Ore (נדיר, דורש מכוש ברזל ומעלה)
+                    world[y][x] = 30  # Emerald Ore
                 elif y > 78 and r < 0.026:
                     world[y][x] = 12  # Iron Ore
                 elif y > 58 and r < 0.036:
@@ -260,7 +260,7 @@ async def apply_sand_gravity_around(bx, by):
 async def world_simulation_loop():
     tick = 0
     while True:
-        await asyncio.sleep(0.05) # Optimized tick rate to fix animal stuttering & lag
+        await asyncio.sleep(0.05)
         tick += 1
 
         for ent in ENTITIES:
@@ -303,7 +303,6 @@ async def world_simulation_loop():
             else:
                 ent["y"] = ny
 
-        # Villagers movement
         for v in VILLAGERS:
             v["timer"] -= 0.05
             if v["timer"] <= 0:
@@ -311,7 +310,6 @@ async def world_simulation_loop():
                 v["vx"] = random.choice([-0.4, 0.0, 0.4])
             v["x"] += v["vx"] * 0.05
 
-        # Iron Golems AI (Aggressive when hit, 3-block pillar exploit logic)
         for g in GOLEMS:
             if g["attack_cd"] > 0:
                 g["attack_cd"] = max(0.0, g["attack_cd"] - 0.05)
@@ -325,10 +323,9 @@ async def world_simulation_loop():
                     target_p = p
 
             if target_p and g.get("hostile", False) and min_d < 12.0:
-                # 3-block high pillar check (exploit)
                 is_on_3_pillar = (g["y"] - target_p["y"] >= 2.8) and (abs(target_p["x"] - g["x"]) < 1.2)
                 if is_on_3_pillar:
-                    g["vx"] = 0.0 # Cannot reach player on 3 blocks height!
+                    g["vx"] = 0.0
                 else:
                     g["dir"] = 1 if target_p["x"] > g["x"] else -1
                     g["vx"] = g["dir"] * 1.2
@@ -719,7 +716,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .hotbar-grid-9 { display: grid; grid-template-columns: repeat(9, 48px); gap: 2px; }
 
   #trade-overlay {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 40; display: none;
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 40; display: none;
     align-items: center; justify-content: center;
   }
 </style>
@@ -806,11 +803,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<div id="trade-overlay" class="mc-window" style="width:360px; text-align:center;">
-  <h3 style="margin-bottom:10px;">🤝 מסחר עם כפרי</h3>
-  <p id="trade-desc" style="font-size:13px; margin-bottom:15px;"></p>
-  <button id="do-trade-btn" class="mc-btn" style="margin-bottom:8px;">בצע עסקה (המרת חיטה לאמרלד)</button>
-  <button id="close-trade-btn" class="skin-btn" style="width:100%;">סגור</button>
+<!-- Minecraft UI Trade Overlay -->
+<div id="trade-overlay">
+  <div class="mc-window" style="width: 420px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-weight: bold; font-size: 16px;">
+      <span>Librarian - Trader</span>
+      <span id="close-trade-x" style="cursor: pointer; font-size: 18px;">✖</span>
+    </div>
+    <div style="display: flex; gap: 15px; align-items: center; background: #8b8b8b; border: 3px solid #373737; padding: 15px; margin-bottom: 12px;">
+      <div style="display: flex; flex-direction: column; gap: 8px; flex: 1;">
+        <div style="font-size: 12px; font-weight: bold; color: #222;">רשימת עסקאות:</div>
+        <div id="trade-offer-row" style="display: flex; align-items: center; gap: 10px; background: #c6c6c6; border: 2px solid #555; padding: 8px; cursor: pointer;">
+          <span style="font-size: 13px; font-weight: bold;">3x חיטה ➔ 1x אמרלד</span>
+        </div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <div class="inv-slot" style="background:#6b6b6b;"></div>
+        <div class="inv-slot" style="background:#6b6b6b;"></div>
+        <span style="font-size: 20px; font-weight: bold;">➡</span>
+        <div id="trade-result-slot" class="inv-slot" style="background:#f5d142; cursor: pointer;"></div>
+      </div>
+    </div>
+    <div style="font-size: 11px; color: #222; text-align: center;">לחץ על חלון התוצאה הצהוב כדי להשלים את העסקה!</div>
+  </div>
 </div>
 
 <script>
@@ -848,7 +863,7 @@ const ITEMS = {
   27: { name: "Chest", block: true, solid: true, hard: 0.8, tool: "axe" },
   28: { name: "TNT", block: true, solid: true, hard: 0.2 },
   29: { name: "Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
-  30: { name: "Emerald Ore", block: true, solid: true, hard: 3.0, tool: "pickaxe", minTier: 4, drop: 140 }, // נדיר באדמה, דורש מכוש ברזל+
+  30: { name: "Emerald Ore", block: true, solid: true, hard: 3.0, tool: "pickaxe", minTier: 4, drop: 140 },
   31: { name: "Snow Block", block: true, solid: true, hard: 0.4 },
   32: { name: "Jungle Log", block: true, solid: true, hard: 0.9, tool: "axe" },
   33: { name: "Jungle Leaves", block: true, solid: true, hard: 0.25, tool: "hoe" },
@@ -975,13 +990,20 @@ makeTex(26, g => { g.fillStyle="#d4b238"; [3,7,11].forEach(x=>g.fillRect(x,2,2,1
 makeTex(27, g => { g.fillStyle="#9e7134"; g.fillRect(1,2,14,13); g.strokeStyle="#3b2810"; g.strokeRect(1.5,2.5,13,12); g.fillStyle="#222"; g.fillRect(1,6,14,1); g.fillStyle="#dcdcdc"; g.fillRect(7,5,2,3); });
 makeTex(28, g => { g.fillStyle="#db3226"; g.fillRect(0,0,16,16); g.fillStyle="#fff"; g.fillRect(0,5,16,6); g.fillStyle="#000"; g.fillRect(2,6,3,1); g.fillRect(3,6,1,4); g.fillRect(6,6,1,4); g.fillRect(8,6,1,4); g.fillRect(7,7,1,2); g.fillRect(11,6,3,1); g.fillRect(12,6,1,4); });
 makeTex(29, g => { g.fillStyle="#9c4738"; g.fillRect(0,0,16,16); g.fillStyle="#c7c2b8"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
-makeTex(30, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); }); // Emerald Ore
-makeTex(31, g => { g.fillStyle="#ffffff"; g.fillRect(0,0,16,16); }); // Snow Block
-makeTex(32, g => { g.fillStyle="#4a3525"; g.fillRect(0,0,16,16); }); // Jungle Log
-makeTex(33, g => { g.fillStyle="#1e4620"; g.fillRect(0,0,16,16); }); // Jungle Leaves
-makeTex(34, g => { g.fillStyle="#e74c3c"; g.fillRect(2,6,12,8); }); // Bed
-makeTex(35, g => { g.fillStyle="#d35400"; g.fillRect(1,1,14,14); }); // WeaponSmith
-makeTex(36, g => { g.fillStyle="#f39c12"; g.fillRect(1,1,14,14); }); // Kitchen
+makeTex(30, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); });
+makeTex(31, g => { g.fillStyle="#ffffff"; g.fillRect(0,0,16,16); });
+makeTex(32, g => { g.fillStyle="#4a3525"; g.fillRect(0,0,16,16); });
+makeTex(33, g => { g.fillStyle="#1e4620"; g.fillRect(0,0,16,16); });
+
+// Bed Texture (Red top, white pillow, wooden frame)
+makeTex(34, g => {
+  g.fillStyle = "#6e4225"; g.fillRect(0, 12, 16, 4); // Wooden legs/frame
+  g.fillStyle = "#ffffff"; g.fillRect(1, 4, 4, 8);  // Pillow
+  g.fillStyle = "#c22727"; g.fillRect(5, 4, 10, 8); // Red Blanket
+});
+
+makeTex(35, g => { g.fillStyle="#d35400"; g.fillRect(1,1,14,14); });
+makeTex(36, g => { g.fillStyle="#f39c12"; g.fillRect(1,1,14,14); });
 
 const BG_STONE = document.createElement("canvas");
 BG_STONE.width = 16; BG_STONE.height = 16;
@@ -1036,7 +1058,7 @@ makeTex(120, g => { g.fillStyle="#59a832"; g.fillRect(4,6,2,2); g.fillRect(9,5,2
 makeTex(121, g => { g.fillStyle="#deb83c"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,3,2); });
 makeTex(122, g => { g.fillStyle="#9aa1a6"; g.fillRect(3,4,10,9); g.fillStyle="#444"; g.fillRect(5,4,6,2); });
 makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2b7fff"; g.fillRect(4,5,8,3); });
-makeTex(140, g => { g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); }); // Emerald item
+makeTex(140, g => { g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); });
 
 makeTex(130, g => { g.fillStyle="#6e2d1a"; g.fillRect(3,4,10,8); g.fillStyle="#d99368"; g.fillRect(4,5,3,2); });
 makeTex(131, g => { g.fillStyle="#9c5e48"; g.fillRect(3,4,10,8); g.fillStyle="#e0b4a4"; g.fillRect(5,5,6,2); });
@@ -1135,7 +1157,6 @@ let villagers = [];
 let golems = [];
 let selectedSkin = 0;
 let worldTime = 0;
-let currentTradeVillager = null;
 
 const inv = new Array(36).fill(null);
 const armorSlots = [null, null, null, null];
@@ -1686,6 +1707,17 @@ window.addEventListener("keydown", e => {
     return;
   }
 
+  if (e.code === "KeyE" && !invOpen) {
+    // Check if near a villager to open trade overlay directly via 'E' key
+    for (const v of villagers) {
+      if (Math.hypot(v.x - me.x, v.y - me.y) < 2.5) {
+        e.preventDefault();
+        document.getElementById("trade-overlay").style.display = "flex";
+        return;
+      }
+    }
+  }
+
   if (e.code === "KeyE" || (e.code === "Escape" && invOpen)) {
     e.preventDefault();
     if (invOpen) closeInventory();
@@ -1767,7 +1799,6 @@ function tryAttackTarget() {
   const held = curItem ? ITEMS[curItem.id] : null;
   const dmg = held?.dmg || 2;
 
-  // Attack Iron Golems
   for (const g of golems) {
     if (Math.hypot(g.x - wx, (g.y - 1.0) - wy) < 1.6 && Math.hypot(g.x - me.x, g.y - me.y) < 4.5) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_golem", gid: g.id, dmg }));
@@ -1816,16 +1847,6 @@ function tryRightClickAction() {
   const { bx, by, inRange } = getTargetBlock();
   const cur = inv[selectedSlot];
   const curInfo = cur ? ITEMS[cur.id] : null;
-
-  // Check Villagers for trading interaction
-  for (const v of villagers) {
-    if (Math.hypot(v.x - me.x, v.y - me.y) < 2.0) {
-      currentTradeVillager = v;
-      document.getElementById("trade-desc").textContent = `כפרי מקצוע: ${v.profession}. הבא אלי 3 חיטים וקבל בתמורה אמרלד!`;
-      document.getElementById("trade-overlay").style.display = "flex";
-      return;
-    }
-  }
 
   if (curInfo?.food && me.hunger < 20) {
     me.hunger = Math.min(20, me.hunger + curInfo.food);
@@ -1930,10 +1951,10 @@ function tryRightClickAction() {
   }
 }
 
-document.getElementById("close-trade-btn").addEventListener("click", () => {
+document.getElementById("close-trade-x").addEventListener("click", () => {
   document.getElementById("trade-overlay").style.display = "none";
 });
-document.getElementById("do-trade-btn").addEventListener("click", () => {
+document.getElementById("trade-result-slot").addEventListener("click", () => {
   let hasWheat = false;
   for (let i = 0; i < 36; i++) {
     if (inv[i] && inv[i].id === 121 && inv[i].count >= 3) {
@@ -1944,7 +1965,7 @@ document.getElementById("do-trade-btn").addEventListener("click", () => {
     }
   }
   if (hasWheat) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "trade_villager", vtype: currentTradeVillager?.profession }));
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "trade_villager", vtype: "librarian" }));
   } else {
     addChat("כפרי", "אין לך מספיק חיטה (דרוש 3 חיטים) לבצע את העסקה!");
     document.getElementById("trade-overlay").style.display = "none";
@@ -2027,7 +2048,6 @@ function update(dt) {
     const id = world[by]?.[bx] || 0;
     const bInfo = ITEMS[id];
     if (inRange && id !== 0 && id !== 9 && id !== 14) {
-      // Emerald Ore (ID 30) check: requires Iron Pickaxe (tier 4) or higher!
       if (id === 30) {
         const curItem = inv[selectedSlot];
         const held = curItem ? ITEMS[curItem.id] : null;
@@ -2303,16 +2323,48 @@ function render() {
 
   entities.forEach(drawAnimal);
 
-  // Render Villagers
+  // Render Villagers (Accurate Villager Design with green robe/tunic and big nose)
   villagers.forEach(v => {
-    ctx.fillStyle = "#3498db";
-    ctx.fillRect(v.x * TILE - 12, v.y * TILE - 36, 24, 36);
+    const vx = v.x * TILE;
+    const vy = v.y * TILE;
+    ctx.save();
+    ctx.translate(vx, vy);
+    // Body / Robe
+    ctx.fillStyle = "#3d5231";
+    ctx.fillRect(-10, -32, 20, 26);
+    // Head & Nose
+    ctx.fillStyle = "#d4a373";
+    ctx.fillRect(-10, -48, 20, 18);
+    ctx.fillStyle = "#b07d53";
+    ctx.fillRect(-3, -40, 6, 8); // Big villager nose
+    ctx.restore();
   });
 
-  // Render Iron Golems
+  // Render Iron Golems (Accurate Iron Golem Design with iron body, red eyes and vine details)
   golems.forEach(g => {
-    ctx.fillStyle = "#bdc3c7";
-    ctx.fillRect(g.x * TILE - 18, g.y * TILE - 54, 36, 54);
+    const gx = g.x * TILE;
+    const gy = g.y * TILE;
+    ctx.save();
+    ctx.translate(gx, gy);
+    // Body & Limbs
+    ctx.fillStyle = "#dcd6cd";
+    ctx.fillRect(-18, -52, 36, 36);
+    ctx.fillRect(-14, -16, 12, 16);
+    ctx.fillRect(2, -16, 12, 16);
+    ctx.fillRect(-26, -48, 8, 30);
+    ctx.fillRect(18, -48, 8, 30);
+    // Head
+    ctx.fillStyle = "#dcd6cd";
+    ctx.fillRect(-10, -68, 20, 18);
+    // Red Eyes
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(-5, -60, 3, 3);
+    ctx.fillRect(2, -60, 3, 3);
+    // Vines on Golem
+    ctx.fillStyle = "#2ecc71";
+    ctx.fillRect(-12, -40, 4, 10);
+    ctx.fillRect(10, -30, 4, 12);
+    ctx.restore();
   });
 
   const t = performance.now() * 0.012;
@@ -2369,7 +2421,7 @@ requestAnimationFrame(loop);
 """
 
 async def index(request):
-    return web.Response(text=HTML_PAGE, content_type="text/html")
+    return web.Response(text=HTML_PATH if 'HTML_PATH' in globals() else HTML_PAGE, content_type="text/html")
 
 app = web.Application()
 app.on_startup.append(start_background_tasks)
