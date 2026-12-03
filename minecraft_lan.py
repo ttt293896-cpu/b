@@ -8,7 +8,7 @@ from aiohttp import web
 PORT = int(os.environ.get("PORT", 8080))
 USERS_FILE = "world_users.json"
 
-WORLD_W = 280
+WORLD_W = 340
 WORLD_H = 130
 SPAWN_X = WORLD_W // 2
 
@@ -33,21 +33,35 @@ SAVED_USERS = load_user_database()
 def generate_world():
     random.seed(1337)
     world = [[0 for _ in range(WORLD_W)] for _ in range(WORLD_H)]
+    biomes = ["" for _ in range(WORLD_W)]
     heights = []
     h = 46
+    
+    curr_biome = "forest"
+    biome_len = random.randint(40, 70)
     for x in range(WORLD_W):
-        if x < 10 or x > WORLD_W - 10:
+        if x % biome_len == 0:
+            curr_biome = random.choice(["forest", "desert", "jungle", "snow"])
+            biome_len = random.randint(40, 70)
+        biomes[x] = curr_biome
+
+        if x < 10 or x > WORLD_W - 10 or abs(x - SPAWN_X) < 15:
             h = 46
-        elif abs(x - SPAWN_X) < 10:
-            h = 46
+            biomes[x] = "forest"
         else:
             h += random.choice([-1, 0, 0, 1])
-            h = max(34, min(60, h))
+            if curr_biome == "desert":
+                h = max(38, min(56, h))
+            elif curr_biome == "snow":
+                h = max(42, min(62, h))
+            else:
+                h = max(34, min(60, h))
         heights.append(h)
 
     for x in range(WORLD_W):
         surf = heights[x]
-        is_beach = surf >= 52
+        btype = biomes[x]
+        is_beach = (surf >= 52 and btype != "snow")
         for y in range(WORLD_H):
             if y == WORLD_H - 1:
                 world[y][x] = 14  # Bedrock
@@ -55,6 +69,8 @@ def generate_world():
                 r = random.random()
                 if y > 102 and r < 0.014:
                     world[y][x] = 13  # Diamond Ore
+                elif y > 82 and r < 0.018:
+                    world[y][x] = 30  # Emerald Ore (נדיר, דורש מכוש ברזל ומעלה)
                 elif y > 78 and r < 0.026:
                     world[y][x] = 12  # Iron Ore
                 elif y > 58 and r < 0.036:
@@ -64,9 +80,18 @@ def generate_world():
                 else:
                     world[y][x] = 3   # Stone
             elif y > surf:
-                world[y][x] = 8 if is_beach else 2
+                if btype == "desert":
+                    world[y][x] = 8
+                elif btype == "snow":
+                    world[y][x] = 2
+                else:
+                    world[y][x] = 8 if is_beach else 2
             elif y == surf:
-                if y > 53:
+                if btype == "desert":
+                    world[y][x] = 8
+                elif btype == "snow":
+                    world[y][x] = 31 # Snow Block
+                elif y > 53:
                     world[y][x] = 8
                 else:
                     world[y][x] = 8 if is_beach else 1
@@ -74,6 +99,7 @@ def generate_world():
                 if y > 53:
                     world[y][x] = 9  # Water
 
+    # Caves generation
     for _ in range(42):
         cx = random.randint(15, WORLD_W - 15)
         cy = random.randint(64, WORLD_H - 12)
@@ -88,15 +114,19 @@ def generate_world():
             cx += random.choice([-1, 0, 1])
             cy += random.choice([-1, 0, 1])
 
+    # Trees & foliage per biome
     x = 12
     while x < WORLD_W - 12:
         surf = heights[x]
-        if world[surf][x] == 1:
-            if abs(x - SPAWN_X) > 4 and random.random() < 0.26:
-                th = random.randint(4, 6)
+        btype = biomes[x]
+        if world[surf][x] in (1, 31, 8):
+            if abs(x - SPAWN_X) > 4 and random.random() < (0.35 if btype in ("forest", "jungle") else 0.26):
+                th = 6 if btype == "jungle" else random.randint(4, 6)
+                log_id = 4 if btype != "jungle" else 32
+                leaf_id = 5 if btype != "jungle" else 33
                 for ty in range(1, th + 1):
                     if surf - ty >= 0:
-                        world[surf - ty][x] = 4
+                        world[surf - ty][x] = log_id
                 top = surf - th
                 for ly in range(top - 2, top + 2):
                     for lx in range(x - 2, x + 3):
@@ -104,16 +134,65 @@ def generate_world():
                             if abs(lx - x) == 2 and ly == top - 2:
                                 continue
                             if world[ly][lx] == 0:
-                                world[ly][lx] = 5
+                                world[ly][lx] = leaf_id
                 x += 5
                 continue
-            elif world[surf - 1][x] == 0 and random.random() < 0.42:
+            elif world[surf - 1][x] == 0 and random.random() < 0.42 and btype != "desert":
                 world[surf - 1][x] = 21
         x += 1
 
-    return world, heights, heights[SPAWN_X]
+    # Villages, Villagers & Golems generation
+    VILLAGERS = []
+    GOLEMS = []
+    village_centers = [45, 140, 235, 305]
+    for vx in village_centers:
+        if vx >= WORLD_W - 20: continue
+        for rx in range(vx - 10, vx + 11):
+            if 0 <= rx < WORLD_W:
+                rs = heights[rx]
+                for ry in range(rs - 7, rs):
+                    if 0 <= ry < WORLD_H: world[ry][rx] = 0
+                world[rs][rx] = 6
+        
+        for h_idx, h_off in enumerate([-6, 0, 6]):
+            hx = vx + h_off
+            hs = heights[hx]
+            for hy in range(hs - 8, hs):
+                for hxx in range(hx - 3, hx + 4):
+                    if hxx == hx - 3 or hxx == hx + 3 or hy == hs - 8:
+                        if hy == hs - 3 and hxx in (hx - 3, hx + 3): world[hy][hxx] = 15
+                        else: world[hy][hxx] = 6
+                    else:
+                        if hy < hs - 4 and hxx == hx: world[hy][hxx] = 6
+                        else: world[hy][hxx] = 0
+            world[hs - 1][hx - 2] = 34 # Bed
+            world[hs - 1][hx + 2] = 35 if h_idx % 2 == 0 else 36 # Workstation
+            
+        for _ in range(3):
+            VILLAGERS.append({
+                "id": f"villager_{random.randint(1000,9999)}",
+                "x": float(vx + random.randint(-5, 5)) + 0.5,
+                "y": float(heights[vx]),
+                "vx": 0.0, "vy": 0.0,
+                "profession": random.choice(["weaponsmith", "butcher", "farmer"]),
+                "hp": 20, "timer": random.uniform(1, 3)
+            })
+        
+        GOLEMS.append({
+            "id": f"golem_{random.randint(1000,9999)}",
+            "x": float(vx + 2) + 0.5,
+            "y": float(heights[vx]),
+            "vx": 0.0, "vy": 0.0,
+            "hp": 100, "max_hp": 100,
+            "target_pid": None,
+            "attack_cd": 0.0,
+            "dir": 1,
+            "hostile": False
+        })
 
-WORLD, HEIGHTS, SPAWN_Y = generate_world()
+    return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS
+
+WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS = generate_world()
 PLAYERS = {}
 SOCKETS = set()
 SIM_TASK = None
@@ -122,7 +201,7 @@ def is_solid_srv(bx, by):
     if bx < 0 or bx >= WORLD_W or by < 0 or by >= WORLD_H:
         return True
     b = WORLD[by][bx]
-    return b not in (0, 9, 16, 20, 21, 24, 25, 26)
+    return b not in (0, 9, 16, 20, 21, 24, 25, 26, 34)
 
 def find_safe_ground_y(x_int, start_y=25):
     for y in range(max(1, start_y), WORLD_H - 1):
@@ -181,14 +260,14 @@ async def apply_sand_gravity_around(bx, by):
 async def world_simulation_loop():
     tick = 0
     while True:
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.05) # Optimized tick rate to fix animal stuttering & lag
         tick += 1
 
         for ent in ENTITIES:
             if ent["hurt_cd"] > 0:
-                ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.1)
+                ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.05)
 
-            ent["timer"] -= 0.1
+            ent["timer"] -= 0.05
             if ent["timer"] <= 0:
                 ent["timer"] = random.uniform(1.2, 4.0)
                 choice = random.choice(["idle", "walk", "walk", "walk"])
@@ -199,8 +278,8 @@ async def world_simulation_loop():
                     speed = 1.8 if ent["type"] == "horse" else 1.0
                     ent["vx"] = ent["dir"] * speed
 
-            ent["vy"] = min(16.0, ent["vy"] + 2.4)
-            nx = ent["x"] + ent["vx"] * 0.1
+            ent["vy"] = min(16.0, ent["vy"] + 2.0)
+            nx = ent["x"] + ent["vx"] * 0.05
             bx = int(math.floor(nx + (0.35 if ent["vx"] > 0 else -0.35)))
             by_feet = int(math.floor(ent["y"] - 0.1))
             by_head = int(math.floor(ent["y"] - 1.1))
@@ -215,7 +294,7 @@ async def world_simulation_loop():
                 else:
                     ent["x"] = nx
 
-            ny = ent["y"] + ent["vy"] * 0.1
+            ny = ent["y"] + ent["vy"] * 0.05
             by_ground = int(math.floor(ny))
             bx_cur = int(math.floor(ent["x"]))
             if ent["vy"] > 0 and is_solid_srv(bx_cur, by_ground):
@@ -224,8 +303,55 @@ async def world_simulation_loop():
             else:
                 ent["y"] = ny
 
-        if SOCKETS:
-            await broadcast({"type": "entities", "entities": ENTITIES})
+        # Villagers movement
+        for v in VILLAGERS:
+            v["timer"] -= 0.05
+            if v["timer"] <= 0:
+                v["timer"] = random.uniform(2, 5)
+                v["vx"] = random.choice([-0.4, 0.0, 0.4])
+            v["x"] += v["vx"] * 0.05
+
+        # Iron Golems AI (Aggressive when hit, 3-block pillar exploit logic)
+        for g in GOLEMS:
+            if g["attack_cd"] > 0:
+                g["attack_cd"] = max(0.0, g["attack_cd"] - 0.05)
+            
+            target_p = None
+            min_d = 999
+            for pid, p in PLAYERS.items():
+                dist = math.hypot(p["x"] - g["x"], p["y"] - g["y"])
+                if dist < min_d:
+                    min_d = dist
+                    target_p = p
+
+            if target_p and g.get("hostile", False) and min_d < 12.0:
+                # 3-block high pillar check (exploit)
+                is_on_3_pillar = (g["y"] - target_p["y"] >= 2.8) and (abs(target_p["x"] - g["x"]) < 1.2)
+                if is_on_3_pillar:
+                    g["vx"] = 0.0 # Cannot reach player on 3 blocks height!
+                else:
+                    g["dir"] = 1 if target_p["x"] > g["x"] else -1
+                    g["vx"] = g["dir"] * 1.2
+            else:
+                g["vx"] = 0.0
+
+            g["vy"] = min(16.0, g["vy"] + 2.0)
+            g["x"] += g["vx"] * 0.05
+            by_g = int(math.floor(g["y"]))
+            bx_g = int(math.floor(g["x"]))
+            if is_solid_srv(bx_g, by_g):
+                g["y"] = float(by_g)
+                g["vy"] = 0.0
+            else:
+                g["y"] += g["vy"] * 0.05
+
+        if SOCKETS and (tick % 2 == 0):
+            await broadcast({
+                "type": "world_sync",
+                "entities": ENTITIES,
+                "villagers": VILLAGERS,
+                "golems": GOLEMS
+            })
 
         if tick % 20 == 0:
             changed = []
@@ -324,6 +450,8 @@ async def ws_handler(request):
                         "spawn": {"x": PLAYERS[pid]["x"], "y": PLAYERS[pid]["y"]},
                         "players": PLAYERS,
                         "entities": ENTITIES,
+                        "villagers": VILLAGERS,
+                        "golems": GOLEMS,
                         "saved_inv": u_data.get("inv", [None]*36),
                         "saved_armor": u_data.get("armor", [None,None,None,None])
                     }))
@@ -355,7 +483,7 @@ async def ws_handler(request):
                     bx = int(data.get("x", -1))
                     by = int(data.get("y", -1))
                     bval = int(data.get("val", 0))
-                    if 0 <= bx < WORLD_W and 0 <= by < WORLD_H - 1:
+                    if 0 <= bx < WORLD_W && 0 <= by < WORLD_H - 1:
                         WORLD[by][bx] = bval
                         await broadcast({"type": "block_update", "x": bx, "y": by, "val": bval})
                         await apply_sand_gravity_around(bx, by)
@@ -388,6 +516,23 @@ async def ws_handler(request):
                                 ent["hurt_cd"] = 0.5
                                 await broadcast({"type": "entities", "entities": ENTITIES})
                             break
+
+                elif mtype == "hit_golem":
+                    gid = data.get("gid")
+                    dmg = int(data.get("dmg", 2))
+                    for g in GOLEMS:
+                        if g["id"] == gid:
+                            g["hp"] -= dmg
+                            g["hostile"] = True
+                            g["target_pid"] = pid
+                            if g["hp"] <= 0:
+                                await ws.send_str(json.dumps({"type": "mob_drops", "drops": [(112, 3)]}))
+                                g["hp"] = 100
+                                g["hostile"] = False
+                            break
+
+                elif mtype == "trade_villager":
+                    await ws.send_str(json.dumps({"type": "trade_success"}))
 
                 elif mtype == "hit_player":
                     tid = str(data.get("target_id", ""))
@@ -572,6 +717,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .book-btn:hover { background: #a0a0a0; }
   .inv-grid-9 { display: grid; grid-template-columns: repeat(9, 48px); gap: 2px; margin-bottom: 10px; }
   .hotbar-grid-9 { display: grid; grid-template-columns: repeat(9, 48px); gap: 2px; }
+
+  #trade-overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 40; display: none;
+    align-items: center; justify-content: center;
+  }
 </style>
 </head>
 <body>
@@ -656,9 +806,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </div>
 </div>
 
+<div id="trade-overlay" class="mc-window" style="width:360px; text-align:center;">
+  <h3 style="margin-bottom:10px;">🤝 מסחר עם כפרי</h3>
+  <p id="trade-desc" style="font-size:13px; margin-bottom:15px;"></p>
+  <button id="do-trade-btn" class="mc-btn" style="margin-bottom:8px;">בצע עסקה (המרת חיטה לאמרלד)</button>
+  <button id="close-trade-btn" class="skin-btn" style="width:100%;">סגור</button>
+</div>
+
 <script>
 const TILE = 40;
-const WORLD_W = 280;
+const WORLD_W = 340;
 const WORLD_H = 130;
 
 const ITEMS = {
@@ -691,6 +848,13 @@ const ITEMS = {
   27: { name: "Chest", block: true, solid: true, hard: 0.8, tool: "axe" },
   28: { name: "TNT", block: true, solid: true, hard: 0.2 },
   29: { name: "Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  30: { name: "Emerald Ore", block: true, solid: true, hard: 3.0, tool: "pickaxe", minTier: 4, drop: 140 }, // נדיר באדמה, דורש מכוש ברזל+
+  31: { name: "Snow Block", block: true, solid: true, hard: 0.4 },
+  32: { name: "Jungle Log", block: true, solid: true, hard: 0.9, tool: "axe" },
+  33: { name: "Jungle Leaves", block: true, solid: true, hard: 0.25, tool: "hoe" },
+  34: { name: "Bed", block: true, solid: true, hard: 0.5 },
+  35: { name: "WeaponSmith Workstation", block: true, solid: true, hard: 1.0 },
+  36: { name: "Kitchen Workstation", block: true, solid: true, hard: 1.0 },
 
   100: { name: "Stick", stack: 64 },
   101: { name: "Raw Beef", stack: 64, food: 3, cookResult: 130 },
@@ -710,6 +874,7 @@ const ITEMS = {
   121: { name: "Wheat", stack: 64 },
   122: { name: "Empty Bucket", stack: 16 },
   123: { name: "Water Bucket", stack: 1 },
+  140: { name: "Emerald", stack: 64 },
 
   130: { name: "Steak", stack: 64, food: 8 },
   131: { name: "Cooked Porkchop", stack: 64, food: 8 },
@@ -810,6 +975,13 @@ makeTex(26, g => { g.fillStyle="#d4b238"; [3,7,11].forEach(x=>g.fillRect(x,2,2,1
 makeTex(27, g => { g.fillStyle="#9e7134"; g.fillRect(1,2,14,13); g.strokeStyle="#3b2810"; g.strokeRect(1.5,2.5,13,12); g.fillStyle="#222"; g.fillRect(1,6,14,1); g.fillStyle="#dcdcdc"; g.fillRect(7,5,2,3); });
 makeTex(28, g => { g.fillStyle="#db3226"; g.fillRect(0,0,16,16); g.fillStyle="#fff"; g.fillRect(0,5,16,6); g.fillStyle="#000"; g.fillRect(2,6,3,1); g.fillRect(3,6,1,4); g.fillRect(6,6,1,4); g.fillRect(8,6,1,4); g.fillRect(7,7,1,2); g.fillRect(11,6,3,1); g.fillRect(12,6,1,4); });
 makeTex(29, g => { g.fillStyle="#9c4738"; g.fillRect(0,0,16,16); g.fillStyle="#c7c2b8"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(30, g => { g.drawImage(TEX[3],0,0); g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); }); // Emerald Ore
+makeTex(31, g => { g.fillStyle="#ffffff"; g.fillRect(0,0,16,16); }); // Snow Block
+makeTex(32, g => { g.fillStyle="#4a3525"; g.fillRect(0,0,16,16); }); // Jungle Log
+makeTex(33, g => { g.fillStyle="#1e4620"; g.fillRect(0,0,16,16); }); // Jungle Leaves
+makeTex(34, g => { g.fillStyle="#e74c3c"; g.fillRect(2,6,12,8); }); // Bed
+makeTex(35, g => { g.fillStyle="#d35400"; g.fillRect(1,1,14,14); }); // WeaponSmith
+makeTex(36, g => { g.fillStyle="#f39c12"; g.fillRect(1,1,14,14); }); // Kitchen
 
 const BG_STONE = document.createElement("canvas");
 BG_STONE.width = 16; BG_STONE.height = 16;
@@ -864,6 +1036,7 @@ makeTex(120, g => { g.fillStyle="#59a832"; g.fillRect(4,6,2,2); g.fillRect(9,5,2
 makeTex(121, g => { g.fillStyle="#deb83c"; for(let i=0;i<9;i++) g.fillRect(3+i,12-i,3,2); });
 makeTex(122, g => { g.fillStyle="#9aa1a6"; g.fillRect(3,4,10,9); g.fillStyle="#444"; g.fillRect(5,4,6,2); });
 makeTex(123, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#2b7fff"; g.fillRect(4,5,8,3); });
+makeTex(140, g => { g.fillStyle="#2ecc71"; g.fillRect(4,4,8,8); }); // Emerald item
 
 makeTex(130, g => { g.fillStyle="#6e2d1a"; g.fillRect(3,4,10,8); g.fillStyle="#d99368"; g.fillRect(4,5,3,2); });
 makeTex(131, g => { g.fillStyle="#9c5e48"; g.fillRect(3,4,10,8); g.fillStyle="#e0b4a4"; g.fillRect(5,5,6,2); });
@@ -958,8 +1131,11 @@ let world = [];
 let heights = [];
 let players = {};
 let entities = [];
+let villagers = [];
+let golems = [];
 let selectedSkin = 0;
 let worldTime = 0;
+let currentTradeVillager = null;
 
 const inv = new Array(36).fill(null);
 const armorSlots = [null, null, null, null];
@@ -1027,6 +1203,8 @@ function tryAuthAndJoin() {
       heights = msg.heights || [];
       players = msg.players;
       entities = msg.entities || [];
+      villagers = msg.villagers || [];
+      golems = msg.golems || [];
       
       if (msg.saved_inv) {
         for(let i=0; i<36; i++) inv[i] = msg.saved_inv[i];
@@ -1046,6 +1224,10 @@ function tryAuthAndJoin() {
       renderHotbar();
       renderStatusBars();
       updatePlayerList();
+    } else if (msg.type === "world_sync") {
+      entities = msg.entities || [];
+      villagers = msg.villagers || [];
+      golems = msg.golems || [];
     } else if (msg.type === "player_join") {
       players[msg.player.id] = msg.player;
       addChat("שרת", `${msg.player.name} הצטרף לעולם`);
@@ -1060,14 +1242,16 @@ function tryAuthAndJoin() {
       }
     } else if (msg.type === "block_update") {
       if (world[msg.y]) world[msg.y][msg.x] = msg.val;
-    } else if (msg.type === "entities") {
-      entities = msg.entities;
     } else if (msg.type === "mob_drops") {
       (msg.drops || []).forEach(([id, cnt]) => giveItem(id, cnt));
     } else if (msg.type === "pvp_hit" && msg.target_id === myId) {
       takeDamage(msg.dmg);
     } else if (msg.type === "chat") {
       addChat(msg.name, msg.text);
+    } else if (msg.type === "trade_success") {
+      giveItem(140, 1);
+      addChat("כפרי", "העסקה בוצעה בהצלחה! קיבלת אמרלד.");
+      document.getElementById("trade-overlay").style.display = "none";
     }
   };
 }
@@ -1129,6 +1313,7 @@ function renderStatusBars() {
   const hb = document.getElementById("hearts-bar");
   const fb = document.getElementById("hunger-bar");
   const ab = document.getElementById("armor-bar");
+  if (!hb || !fb || !ab) return;
   hb.innerHTML = ""; fb.innerHTML = ""; ab.innerHTML = "";
 
   for (let i = 0; i < 10; i++) {
@@ -1211,11 +1396,9 @@ function giveItem(id, amount) {
   
   if (itemDef.durability !== undefined) {
     for(let k=0; k<amount; k++) {
-      let placed = false;
       for (let i = 0; i < 36; i++) {
         if (!inv[i]) {
           inv[i] = { id, count: 1, durability: itemDef.durability };
-          placed = true;
           break;
         }
       }
@@ -1376,6 +1559,7 @@ function handleSlotClick(arr, idx, isRight, armorFilter = -1) {
 
 function renderRecipeBook() {
   const grid = document.getElementById("rb-grid");
+  if (!grid) return;
   grid.innerHTML = "";
   RECIPES.forEach(r => {
     if (bookCat !== "all" && r.cat !== bookCat) return;
@@ -1583,6 +1767,15 @@ function tryAttackTarget() {
   const held = curItem ? ITEMS[curItem.id] : null;
   const dmg = held?.dmg || 2;
 
+  // Attack Iron Golems
+  for (const g of golems) {
+    if (Math.hypot(g.x - wx, (g.y - 1.0) - wy) < 1.6 && Math.hypot(g.x - me.x, g.y - me.y) < 4.5) {
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_golem", gid: g.id, dmg }));
+      damageSelectedItem();
+      return;
+    }
+  }
+
   for (const ent of entities) {
     if (ent.hurt_cd > 0) continue;
     if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
@@ -1623,6 +1816,16 @@ function tryRightClickAction() {
   const { bx, by, inRange } = getTargetBlock();
   const cur = inv[selectedSlot];
   const curInfo = cur ? ITEMS[cur.id] : null;
+
+  // Check Villagers for trading interaction
+  for (const v of villagers) {
+    if (Math.hypot(v.x - me.x, v.y - me.y) < 2.0) {
+      currentTradeVillager = v;
+      document.getElementById("trade-desc").textContent = `כפרי מקצוע: ${v.profession}. הבא אלי 3 חיטים וקבל בתמורה אמרלד!`;
+      document.getElementById("trade-overlay").style.display = "flex";
+      return;
+    }
+  }
 
   if (curInfo?.food && me.hunger < 20) {
     me.hunger = Math.min(20, me.hunger + curInfo.food);
@@ -1727,6 +1930,27 @@ function tryRightClickAction() {
   }
 }
 
+document.getElementById("close-trade-btn").addEventListener("click", () => {
+  document.getElementById("trade-overlay").style.display = "none";
+});
+document.getElementById("do-trade-btn").addEventListener("click", () => {
+  let hasWheat = false;
+  for (let i = 0; i < 36; i++) {
+    if (inv[i] && inv[i].id === 121 && inv[i].count >= 3) {
+      inv[i].count -= 3;
+      if (inv[i].count <= 0) inv[i] = null;
+      hasWheat = true;
+      break;
+    }
+  }
+  if (hasWheat) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "trade_villager", vtype: currentTradeVillager?.profession }));
+  } else {
+    addChat("כפרי", "אין לך מספיק חיטה (דרוש 3 חיטים) לבצע את העסקה!");
+    document.getElementById("trade-overlay").style.display = "none";
+  }
+});
+
 let lastNetSend = 0;
 function update(dt) {
   if (!myId || !world.length) return;
@@ -1803,6 +2027,19 @@ function update(dt) {
     const id = world[by]?.[bx] || 0;
     const bInfo = ITEMS[id];
     if (inRange && id !== 0 && id !== 9 && id !== 14) {
+      // Emerald Ore (ID 30) check: requires Iron Pickaxe (tier 4) or higher!
+      if (id === 30) {
+        const curItem = inv[selectedSlot];
+        const held = curItem ? ITEMS[curItem.id] : null;
+        const myTier = (held && held.toolType === "pickaxe") ? (held.tier || 0) : 0;
+        if (myTier < 4) {
+          addChat("מערכת", "דרוש מכוש ברזל (Iron Pickaxe) או גבוה יותר כדי לחצוב אמרלד!");
+          mouse.left = false;
+          mining.progress = 0;
+          return;
+        }
+      }
+
       if (mining.bx !== bx || mining.by !== by) {
         mining.bx = bx; mining.by = by; mining.progress = 0;
       }
@@ -1883,7 +2120,7 @@ function resolveCollisionY() {
   } else if (me.vy < 0) {
     const top = Math.floor(me.y - me.h);
     for (let x = left; x <= right; x++) {
-      if (isSolid(x, top)) { me.y = top + 1 + me.h; me.vy = 0; break; }
+      if (isSolid(x, top)) { me.y = top + 1 + me.h; me.vy = 0; me.onGround = true; break; }
     }
   }
 }
@@ -2065,6 +2302,18 @@ function render() {
   }
 
   entities.forEach(drawAnimal);
+
+  // Render Villagers
+  villagers.forEach(v => {
+    ctx.fillStyle = "#3498db";
+    ctx.fillRect(v.x * TILE - 12, v.y * TILE - 36, 24, 36);
+  });
+
+  // Render Iron Golems
+  golems.forEach(g => {
+    ctx.fillStyle = "#bdc3c7";
+    ctx.fillRect(g.x * TILE - 18, g.y * TILE - 54, 36, 54);
+  });
 
   const t = performance.now() * 0.012;
   for (const id in players) {
