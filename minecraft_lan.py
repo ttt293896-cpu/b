@@ -144,44 +144,99 @@ def generate_world():
     # Villages, Villagers & Golems generation
     VILLAGERS = []
     GOLEMS = []
-    village_centers = [45, 140, 235, 305]
+    VILLAGE_HOUSES = []
+    village_centers = [45, 138, 230, 300]
     for vx in village_centers:
-        if vx >= WORLD_W - 20: continue
-        for rx in range(vx - 10, vx + 11):
+        if vx < 26 or vx >= WORLD_W - 26:
+            continue
+        base_y = min(51, heights[vx])
+
+        # Flatten village terrain & fill solid foundation so nothing floats
+        for rx in range(vx - 23, vx + 24):
             if 0 <= rx < WORLD_W:
-                rs = heights[rx]
-                for ry in range(rs - 7, rs):
-                    if 0 <= ry < WORLD_H: world[ry][rx] = 0
-                world[rs][rx] = 6
-        
-        for h_idx, h_off in enumerate([-6, 0, 6]):
+                heights[rx] = base_y
+                for ry in range(max(0, base_y - 16), base_y):
+                    world[ry][rx] = 0
+                world[base_y][rx] = 1  # Grass ground
+                for fy in range(base_y + 1, min(WORLD_H - 1, base_y + 8)):
+                    if world[fy][rx] in (0, 9):
+                        world[fy][rx] = 2 if fy <= base_y + 3 else 3
+
+        # Blend terrain edges smoothly
+        for side in (-1, 1):
+            for step in range(1, 5):
+                ex = vx + side * (23 + step)
+                if 0 <= ex < WORLD_W:
+                    target_h = int(round(base_y + (heights[ex] - base_y) * (step / 5.0)))
+                    heights[ex] = target_h
+                    for ry in range(max(0, target_h - 12), target_h):
+                        if world[ry][ex] in (1, 2, 3, 4, 5, 8, 9, 21, 31, 32, 33):
+                            world[ry][ex] = 0
+                    world[target_h][ex] = 1
+                    for fy in range(target_h + 1, min(WORLD_H - 1, target_h + 6)):
+                        if world[fy][ex] in (0, 9):
+                            world[fy][ex] = 2
+
+        # Village path between houses
+        for px in range(vx - 20, vx + 21):
+            if 0 <= px < WORLD_W:
+                world[base_y][px] = 6
+
+        # 3 well-spaced houses (not touching/attached!)
+        for h_idx, h_off in enumerate([-15, 0, 15]):
             hx = vx + h_off
-            hs = heights[hx]
-            for hy in range(hs - 8, hs):
-                for hxx in range(hx - 3, hx + 4):
-                    if hxx == hx - 3 or hxx == hx + 3 or hy == hs - 8:
-                        if hy == hs - 3 and hxx in (hx - 3, hx + 3): world[hy][hxx] = 15
-                        else: world[hy][hxx] = 6
-                    else:
-                        if hy < hs - 4 and hxx == hx: world[hy][hxx] = 6
-                        else: world[hy][hxx] = 0
-            world[hs - 1][hx - 2] = 34 # Bed
-            world[hs - 1][hx + 2] = 35 if h_idx % 2 == 0 else 36 # Workstation
-            
-        for _ in range(3):
+            hs = base_y
+            VILLAGE_HOUSES.append({"x": hx, "y": hs})
+
+            # Clear interior & build floor + solid foundation
+            for hxx in range(hx - 4, hx + 5):
+                world[hs][hxx] = 6  # Oak plank floor
+                world[hs + 1][hxx] = 7  # Cobblestone foundation
+                for hy in range(hs - 4, hs):
+                    world[hy][hxx] = 0
+
+            # Left wall (Oak Planks + Cobblestone base)
+            world[hs - 1][hx - 4] = 7
+            world[hs - 2][hx - 4] = 6
+            world[hs - 3][hx - 4] = 6
+            world[hs - 4][hx - 4] = 6
+
+            # Right wall with 2-block-tall Oak Door
+            world[hs - 1][hx + 4] = 19
+            world[hs - 2][hx + 4] = 19
+            world[hs - 3][hx + 4] = 6
+            world[hs - 4][hx + 4] = 6
+
+            # Pitched Cobblestone Roof (matching reference house)
+            for rx in range(hx - 5, hx + 6):
+                world[hs - 5][rx] = 7
+            for rx in range(hx - 4, hx + 5):
+                world[hs - 6][rx] = 7
+            for rx in range(hx - 3, hx + 4):
+                world[hs - 7][rx] = 7
+            for rx in range(hx - 1, hx + 2):
+                world[hs - 8][rx] = 7
+
+            # Interior furniture
+            world[hs - 1][hx - 3] = 34  # Bed
+            world[hs - 1][hx + 2] = 35 if h_idx % 2 == 0 else 36  # Workstation
+            world[hs - 3][hx] = 16      # Torch
+
+        for v_i, v_off in enumerate([-15, 0, 15]):
             VILLAGERS.append({
                 "id": f"villager_{random.randint(1000,9999)}",
-                "x": float(vx + random.randint(-5, 5)) + 0.5,
-                "y": float(heights[vx]),
+                "x": float(vx + v_off) + 0.5,
+                "y": float(base_y),
                 "vx": 0.0, "vy": 0.0,
-                "profession": random.choice(["weaponsmith", "butcher", "farmer"]),
+                "dir": 1,
+                "profession": ["farmer", "weaponsmith", "butcher"][v_i % 3],
                 "hp": 20, "timer": random.uniform(1, 3)
             })
-        
+
         GOLEMS.append({
             "id": f"golem_{random.randint(1000,9999)}",
-            "x": float(vx + 2) + 0.5,
-            "y": float(heights[vx]),
+            "x": float(vx + 7) + 0.5,
+            "y": float(base_y),
             "vx": 0.0, "vy": 0.0,
             "hp": 100, "max_hp": 100,
             "target_pid": None,
@@ -190,9 +245,9 @@ def generate_world():
             "hostile": False
         })
 
-    return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS
+    return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS, VILLAGE_HOUSES
 
-WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS = generate_world()
+WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS, VILLAGE_HOUSES = generate_world()
 PLAYERS = {}
 SOCKETS = set()
 SIM_TASK = None
@@ -307,13 +362,38 @@ async def world_simulation_loop():
             v["timer"] -= 0.05
             if v["timer"] <= 0:
                 v["timer"] = random.uniform(2, 5)
-                v["vx"] = random.choice([-0.4, 0.0, 0.4])
-            v["x"] += v["vx"] * 0.05
+                v["vx"] = random.choice([-0.7, 0.0, 0.0, 0.7])
+                if v["vx"] != 0:
+                    v["dir"] = 1 if v["vx"] > 0 else -1
+
+            v["vy"] = min(16.0, v.get("vy", 0.0) + 2.0)
+            nx = v["x"] + v["vx"] * 0.05
+            bx_v = int(math.floor(nx + (0.35 if v["vx"] > 0 else -0.35)))
+            by_feet = int(math.floor(v["y"] - 0.1))
+            by_head = int(math.floor(v["y"] - 1.1))
+            if 4 <= bx_v < WORLD_W - 4:
+                if is_solid_srv(bx_v, by_feet):
+                    if not is_solid_srv(bx_v, by_feet - 1) and not is_solid_srv(bx_v, by_head - 1):
+                        v["vy"] = -7.2
+                    else:
+                        v["vx"] = -v["vx"]
+                        v["dir"] = -v.get("dir", 1)
+                else:
+                    v["x"] = nx
+
+            ny = v["y"] + v["vy"] * 0.05
+            by_ground = int(math.floor(ny))
+            bx_cur = int(math.floor(v["x"]))
+            if v["vy"] > 0 and is_solid_srv(bx_cur, by_ground):
+                v["y"] = float(by_ground)
+                v["vy"] = 0.0
+            else:
+                v["y"] = ny
 
         for g in GOLEMS:
             if g["attack_cd"] > 0:
                 g["attack_cd"] = max(0.0, g["attack_cd"] - 0.05)
-            
+
             target_p = None
             min_d = 999
             for pid, p in PLAYERS.items():
@@ -333,14 +413,19 @@ async def world_simulation_loop():
                 g["vx"] = 0.0
 
             g["vy"] = min(16.0, g["vy"] + 2.0)
-            g["x"] += g["vx"] * 0.05
-            by_g = int(math.floor(g["y"]))
+            nx_g = g["x"] + g["vx"] * 0.05
+            bx_next = int(math.floor(nx_g + (0.45 if g["vx"] > 0 else -0.45)))
+            if 4 <= bx_next < WORLD_W - 4 and not is_solid_srv(bx_next, int(math.floor(g["y"] - 0.2))):
+                g["x"] = nx_g
+
+            ny_g = g["y"] + g["vy"] * 0.05
+            by_g = int(math.floor(ny_g))
             bx_g = int(math.floor(g["x"]))
-            if is_solid_srv(bx_g, by_g):
+            if g["vy"] > 0 and is_solid_srv(bx_g, by_g):
                 g["y"] = float(by_g)
                 g["vy"] = 0.0
             else:
-                g["y"] += g["vy"] * 0.05
+                g["y"] = ny_g
 
         if SOCKETS and (tick % 2 == 0):
             await broadcast({
@@ -449,6 +534,7 @@ async def ws_handler(request):
                         "entities": ENTITIES,
                         "villagers": VILLAGERS,
                         "golems": GOLEMS,
+                        "village_houses": VILLAGE_HOUSES,
                         "saved_inv": u_data.get("inv", [None]*36),
                         "saved_armor": u_data.get("armor", [None,None,None,None])
                     }))
@@ -1155,6 +1241,7 @@ let players = {};
 let entities = [];
 let villagers = [];
 let golems = [];
+let villageHouses = [];
 let selectedSkin = 0;
 let worldTime = 0;
 
@@ -1226,6 +1313,7 @@ function tryAuthAndJoin() {
       entities = msg.entities || [];
       villagers = msg.villagers || [];
       golems = msg.golems || [];
+      villageHouses = msg.village_houses || [];
       
       if (msg.saved_inv) {
         for(let i=0; i<36; i++) inv[i] = msg.saved_inv[i];
@@ -2321,49 +2409,207 @@ function render() {
     }
   }
 
+  // Render Village House background walls & windows (so players can walk inside)
+  villageHouses.forEach(h => {
+    const x0 = (h.x - 3) * TILE;
+    const y0 = (h.y - 4) * TILE;
+    const w = 7 * TILE;
+    const hh = 4 * TILE;
+    if (x0 + w < camX || x0 > camX + canvas.width) return;
+
+    // Warm shaded cobblestone + plank interior back wall
+    ctx.fillStyle = "#6e5638";
+    ctx.fillRect(x0, y0, w, TILE);
+    ctx.fillStyle = "#5b5b5b";
+    ctx.fillRect(x0, y0 + TILE, w, 3 * TILE);
+    ctx.fillStyle = "rgba(0,0,0,0.28)";
+    ctx.fillRect(x0, y0, w, hh);
+
+    // 3-wide glass window in the center (matching reference house)
+    const winX = (h.x - 1) * TILE;
+    const winY = (h.y - 3) * TILE + 6;
+    const winW = 3 * TILE;
+    const winH = 2 * TILE - 12;
+    ctx.fillStyle = "#a8ecff";
+    ctx.fillRect(winX, winY, winW, winH);
+    ctx.strokeStyle = "#4d3922";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(winX, winY, winW, winH);
+    ctx.fillStyle = "rgba(255,255,255,0.45)";
+    ctx.fillRect(winX + 6, winY + 6, 10, 4);
+    ctx.fillRect(winX + TILE + 8, winY + 12, 8, 4);
+  });
+
   entities.forEach(drawAnimal);
 
-  // Render Villagers (Accurate Villager Design with green robe/tunic and big nose)
+  const mobAnimT = performance.now() * 0.01;
+
+  // Render Villagers (Player height: 68px, detailed face with unibrow, green eyes, big nose, crossed arms, profession hat)
   villagers.forEach(v => {
     const vx = v.x * TILE;
     const vy = v.y * TILE;
+    const moving = Math.abs(v.vx || 0) > 0.05;
+    const legSwing = moving ? Math.sin(mobAnimT) * 0.25 : 0;
+
+    let robeCol = "#6b4832";
+    let trimCol = "#4a3020";
+    let apronCol = null;
+    if (v.profession === "farmer") { robeCol = "#6e4e34"; trimCol = "#b8925a"; }
+    else if (v.profession === "weaponsmith") { robeCol = "#524136"; trimCol = "#2e2e2e"; apronCol = "#333333"; }
+    else if (v.profession === "butcher") { robeCol = "#6b4832"; trimCol = "#3d281c"; apronCol = "#ececec"; }
+
     ctx.save();
     ctx.translate(vx, vy);
-    // Body / Robe
-    ctx.fillStyle = "#3d5231";
-    ctx.fillRect(-10, -32, 20, 26);
-    // Head & Nose
-    ctx.fillStyle = "#d4a373";
-    ctx.fillRect(-10, -48, 20, 18);
-    ctx.fillStyle = "#b07d53";
-    ctx.fillRect(-3, -40, 6, 8); // Big villager nose
+    ctx.scale(v.dir || 1, 1);
+
+    // Legs (0 to -26, same height as player)
+    ctx.save(); ctx.translate(0, -26); ctx.rotate(-legSwing);
+    ctx.fillStyle = trimCol;
+    ctx.fillRect(-5, 0, 10, 26);
+    ctx.restore();
+
+    ctx.save(); ctx.translate(0, -26); ctx.rotate(legSwing);
+    ctx.fillStyle = robeCol;
+    ctx.fillRect(-5, 0, 10, 26);
+    ctx.restore();
+
+    // Torso / Robe (-50 to -26)
+    ctx.fillStyle = robeCol;
+    ctx.fillRect(-7, -50, 14, 24);
+    if (apronCol) {
+      ctx.fillStyle = apronCol;
+      ctx.fillRect(-4, -48, 10, 20);
+    }
+
+    // Crossed Villager Arms in front
+    ctx.fillStyle = trimCol;
+    ctx.fillRect(-3, -45, 11, 11);
+    ctx.fillStyle = "#d49b72";
+    ctx.fillRect(5, -42, 4, 6);
+
+    // Head (-68 to -50, same height as player)
+    ctx.fillStyle = "#d49b72";
+    ctx.fillRect(-9, -68, 18, 18);
+    ctx.fillStyle = "#bc825b";
+    ctx.fillRect(-9, -68, 5, 18); // Back-of-head shading
+
+    // Iconic Villager Unibrow
+    ctx.fillStyle = "#472c18";
+    ctx.fillRect(-5, -62, 14, 3);
+
+    // Expressive Green Eyes
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(1, -59, 6, 3);
+    ctx.fillStyle = "#2b9e38";
+    ctx.fillRect(4, -59, 3, 3);
+
+    // Mouth line
+    ctx.fillStyle = "#7a4a2b";
+    ctx.fillRect(3, -52, 4, 1);
+
+    // Protruding 3D-shaded Big Villager Nose
+    ctx.fillStyle = "#c28459";
+    ctx.fillRect(5, -58, 6, 9);
+    ctx.fillStyle = "#9e643d";
+    ctx.fillRect(5, -51, 6, 2);
+
+    // Straw Hat for Farmer (matching thumbnail 1)
+    if (v.profession === "farmer") {
+      ctx.fillStyle = "#d9b33b";
+      ctx.fillRect(-10, -74, 20, 6);
+      ctx.fillStyle = "#a8821d";
+      ctx.fillRect(-10, -70, 20, 2);
+      ctx.fillStyle = "#ebd05e";
+      ctx.fillRect(-14, -69, 28, 3);
+    }
+
     ctx.restore();
   });
 
-  // Render Iron Golems (Accurate Iron Golem Design with iron body, red eyes and vine details)
+  // Render Iron Golems (Normal Minecraft Iron Golem proportions, brow, nose, red eyes, shading, vines)
   golems.forEach(g => {
     const gx = g.x * TILE;
     const gy = g.y * TILE;
+    const moving = Math.abs(g.vx || 0) > 0.05;
+    const step = moving ? Math.sin(mobAnimT * 0.8) * 0.25 : 0;
+
     ctx.save();
     ctx.translate(gx, gy);
-    // Body & Limbs
+    ctx.scale(g.dir || 1, 1);
+
+    // Sturdy Iron Legs (-30 to 0)
+    ctx.save(); ctx.translate(-6, -30); ctx.rotate(-step);
+    ctx.fillStyle = "#b5aea3";
+    ctx.fillRect(-5, 0, 11, 30);
+    ctx.fillStyle = "#8f887d";
+    ctx.fillRect(-5, 22, 11, 8);
+    ctx.restore();
+
+    ctx.save(); ctx.translate(6, -30); ctx.rotate(step);
+    ctx.fillStyle = "#ccc5ba";
+    ctx.fillRect(-5, 0, 11, 30);
+    ctx.fillStyle = "#9e978c";
+    ctx.fillRect(-5, 22, 11, 8);
+    ctx.restore();
+
+    // Narrower Waist (-44 to -30)
+    ctx.fillStyle = "#b5aea3";
+    ctx.fillRect(-10, -44, 20, 14);
+
+    // Broad Muscular Upper Torso (-72 to -44)
     ctx.fillStyle = "#dcd6cd";
-    ctx.fillRect(-18, -52, 36, 36);
-    ctx.fillRect(-14, -16, 12, 16);
-    ctx.fillRect(2, -16, 12, 16);
-    ctx.fillRect(-26, -48, 8, 30);
-    ctx.fillRect(18, -48, 8, 30);
-    // Head
+    ctx.fillRect(-17, -72, 34, 28);
+    ctx.fillStyle = "#c2bbb0";
+    ctx.fillRect(-17, -72, 10, 28);
+    ctx.fillStyle = "#9c958a";
+    ctx.fillRect(-17, -56, 34, 2); // Chest plate seam
+
+    // Vines / Moss on Torso
+    ctx.fillStyle = "#4d8f38";
+    ctx.fillRect(-13, -68, 5, 14);
+    ctx.fillRect(-8, -62, 4, 8);
+    ctx.fillStyle = "#6ab04c";
+    ctx.fillRect(6, -54, 6, 10);
+
+    // Head (-94 to -72)
     ctx.fillStyle = "#dcd6cd";
-    ctx.fillRect(-10, -68, 20, 18);
-    // Red Eyes
-    ctx.fillStyle = "#ff0000";
-    ctx.fillRect(-5, -60, 3, 3);
-    ctx.fillRect(2, -60, 3, 3);
-    // Vines on Golem
-    ctx.fillStyle = "#2ecc71";
-    ctx.fillRect(-12, -40, 4, 10);
-    ctx.fillRect(10, -30, 4, 12);
+    ctx.fillRect(-9, -94, 18, 22);
+    ctx.fillStyle = "#c2bbb0";
+    ctx.fillRect(-9, -94, 5, 22);
+
+    // Heavy Brow Ridge
+    ctx.fillStyle = "#aba499";
+    ctx.fillRect(-6, -86, 15, 4);
+
+    // Deep-set Glowing Red Eyes
+    ctx.fillStyle = "#2b1616";
+    ctx.fillRect(1, -82, 6, 4);
+    ctx.fillStyle = "#e62e2e";
+    ctx.fillRect(4, -82, 3, 3);
+
+    // Long Protruding Iron Golem Nose
+    ctx.fillStyle = "#c9c2b6";
+    ctx.fillRect(5, -82, 6, 11);
+    ctx.fillStyle = "#9e978c";
+    ctx.fillRect(5, -73, 6, 2);
+
+    // Long Heavy Hanging Arms (-70 to -14)
+    ctx.save(); ctx.translate(0, -68); ctx.rotate(step * 0.6);
+    ctx.fillStyle = "#d1cbc1";
+    ctx.fillRect(-23, 0, 8, 54);
+    ctx.fillStyle = "#a39c91";
+    ctx.fillRect(-23, 40, 8, 14);
+    ctx.fillStyle = "#4d8f38";
+    ctx.fillRect(-22, 14, 4, 10);
+    ctx.restore();
+
+    ctx.save(); ctx.translate(0, -68); ctx.rotate(-step * 0.6);
+    ctx.fillStyle = "#e3ddd4";
+    ctx.fillRect(15, 0, 8, 54);
+    ctx.fillStyle = "#b0a99e";
+    ctx.fillRect(15, 40, 8, 14);
+    ctx.restore();
+
     ctx.restore();
   });
 
