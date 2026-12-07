@@ -67,15 +67,15 @@ def generate_world():
                 world[y][x] = 14  # Bedrock
             elif y > surf + 4:
                 r = random.random()
-                if y > 102 and r < 0.014:
+                if y > 100 and r < 0.022:
                     world[y][x] = 13  # Diamond Ore
-                elif y > 82 and r < 0.018:
+                elif y > 80 and r < 0.026:
                     world[y][x] = 30  # Emerald Ore
-                elif y > 78 and r < 0.026:
-                    world[y][x] = 12  # Iron Ore
-                elif y > 58 and r < 0.036:
+                elif y > 62 and r < 0.058:
+                    world[y][x] = 12  # Iron Ore (boosted!)
+                elif y > 54 and r < 0.052:
                     world[y][x] = 11  # Copper Ore
-                elif y > 50 and r < 0.048:
+                elif y > 48 and r < 0.068:
                     world[y][x] = 10  # Coal Ore
                 elif y > 54 and r < 0.075:
                     world[y][x] = 37  # Gravel
@@ -103,20 +103,57 @@ def generate_world():
                 if y > 53:
                     world[y][x] = 9  # Water
 
-    # Caves generation
-    for _ in range(42):
+    # Caves generation with water pools, lava lakes, exposed ores & abandoned mineshafts
+    CAVE_MONSTER_SPAWNS = []
+    for c_idx in range(48):
         cx = random.randint(15, WORLD_W - 15)
-        cy = random.randint(64, WORLD_H - 12)
-        length = random.randint(16, 44)
-        for _ in range(length):
+        cy = random.randint(62, WORLD_H - 12)
+        length = random.randint(20, 50)
+        has_liquid = random.choice(["none", "water", "lava", "lava" if cy > 92 else "water"])
+        for step_i in range(length):
             for dy in range(-2, 3):
                 for dx in range(-2, 3):
                     if dx * dx + dy * dy <= 5:
                         nx, ny = cx + dx, cy + dy
-                        if 5 <= nx < WORLD_W - 5 and 60 <= ny < WORLD_H - 3:
-                            world[ny][nx] = 0
+                        if 5 <= nx < WORLD_W - 5 and 58 <= ny < WORLD_H - 3:
+                            if dy == 2 and has_liquid == "lava" and ny > 86:
+                                world[ny][nx] = 42  # Lava pool in deep caves
+                            elif dy == 2 and has_liquid == "water" and ny <= 92:
+                                world[ny][nx] = 9   # Water pool in upper/mid caves
+                            else:
+                                world[ny][nx] = 0
+            if step_i == length // 2 and 64 <= cy < WORLD_H - 5:
+                CAVE_MONSTER_SPAWNS.append((cx, cy))
             cx += random.choice([-1, 0, 1])
             cy += random.choice([-1, 0, 1])
+
+    # Abandoned Mineshafts in Caves (Oak bridges, Log pillars, Chains, Cobwebs, Torches, Ores)
+    for mx_center in [75, 165, 255]:
+        my_base = random.randint(76, 94)
+        for dy in range(-5, 4):
+            for dx in range(-14, 15):
+                nx, ny = mx_center + dx, my_base + dy
+                if 6 <= nx < WORLD_W - 6 and 60 <= ny < WORLD_H - 4:
+                    world[ny][nx] = 0
+        # Wooden walkway & support pillars & chains
+        for dx in range(-13, 14):
+            nx = mx_center + dx
+            world[my_base + 2][nx] = 6  # Oak Planks bridge
+            if dx % 6 == 0:
+                for py in range(my_base - 4, my_base + 2):
+                    world[py][nx] = 4  # Oak Log pillar
+                world[my_base - 2][nx + 1] = 16  # Torch on pillar
+            elif dx % 4 == 0:
+                for cy_chain in range(my_base - 5, my_base - 1):
+                    if world[cy_chain][nx] == 0:
+                        world[cy_chain][nx] = 148  # Chain
+            if random.random() < 0.22 and world[my_base - 4][nx] == 0:
+                world[my_base - 4][nx] = 149  # Cobweb
+        # Lava & exposed iron/diamond near mineshaft floor
+        world[my_base + 3][mx_center - 2] = 42
+        world[my_base + 3][mx_center - 1] = 42
+        world[my_base + 3][mx_center] = 12
+        world[my_base + 3][mx_center + 1] = 13
 
     # Trees & foliage per biome
     x = 12
@@ -249,16 +286,7 @@ def generate_world():
             "hostile": False
         })
 
-    # Ruined / Starter Obsidian near x=188 (easy to find & light with Flint & Steel)
-    rx = 188
-    rs = heights[rx]
-    for ox in range(rx - 2, rx + 3):
-        world[rs][ox] = 38
-    for oy in range(rs - 4, rs):
-        world[oy][rx - 2] = 38
-        world[oy][rx + 1] = 38
-    for ox in range(rx - 2, rx + 2):
-        world[rs - 4][ox] = 38
+    # Nether Portal is NOT pre-built at spawn: players must pour Water onto Lava to create Obsidian!
 
     # Stronghold & End Portal Frame underground at x=270, y=86
     sh_x, sh_y = 270, 86
@@ -273,7 +301,7 @@ def generate_world():
     world[sh_y + 1][sh_x - 6] = 16  # Torch
     world[sh_y + 1][sh_x + 6] = 16  # Torch
 
-    return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS, VILLAGE_HOUSES
+    return world, heights, heights[SPAWN_X], VILLAGERS, GOLEMS, VILLAGE_HOUSES, CAVE_MONSTER_SPAWNS
 
 def generate_nether():
     random.seed(666)
@@ -353,13 +381,39 @@ def generate_end():
     }
     return ew, eh, crystals, dragon
 
-WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS, VILLAGE_HOUSES = generate_world()
+WORLD, HEIGHTS, SPAWN_Y, VILLAGERS, GOLEMS, VILLAGE_HOUSES, CAVE_MONSTER_SPAWNS = generate_world()
 NETHER_WORLD, NETHER_HEIGHTS = generate_nether()
 END_WORLD, END_HEIGHTS, END_CRYSTALS, ENDER_DRAGON = generate_end()
 WORLDS = {"overworld": WORLD, "nether": NETHER_WORLD, "end": END_WORLD}
 HEIGHTS_MAP = {"overworld": HEIGHTS, "nether": NETHER_HEIGHTS, "end": END_HEIGHTS}
 STRONGHOLD_X, STRONGHOLD_Y = 270, 86
 CHESTS = {}
+# Populate village chests with lootable items
+VILLAGE_LOOT_POOL = [
+    {"id": 109, "count": 4},   # Bread
+    {"id": 108, "count": 3},   # Apple
+    {"id": 112, "count": 3},   # Iron Ingot
+    {"id": 140, "count": 2},   # Emerald
+    {"id": 204, "count": 1, "durability": 250},  # Iron Pickaxe
+    {"id": 244, "count": 1, "durability": 250},  # Iron Sword
+    {"id": 122, "count": 1},   # Empty Bucket
+    {"id": 120, "count": 5},   # Wheat Seeds
+    {"id": 105, "count": 3},   # White Wool
+    {"id": 51,  "count": 8},   # Ladder
+    {"id": 150, "count": 2},   # Flint
+    {"id": 311, "count": 1, "durability": 165},  # Iron Helmet
+]
+for vh in VILLAGE_HOUSES:
+    cx_chest = vh["x"] + 2
+    cy_chest = vh["y"] - 1
+    if WORLD[cy_chest][cx_chest] == 27:
+        slots = [None] * 27
+        chosen_idxs = random.sample(range(27), 5)
+        for s_idx in chosen_idxs:
+            loot = dict(random.choice(VILLAGE_LOOT_POOL))
+            slots[s_idx] = loot
+        CHESTS[f"overworld:{cx_chest},{cy_chest}"] = slots
+        CHESTS[f"{cx_chest},{cy_chest}"] = slots
 PLAYERS = {}
 WORLD_TIME = 0.0
 VILLAGE_CENTERS = [45, 138, 230, 300]
@@ -374,7 +428,7 @@ def is_solid_srv(bx, by, dim="overworld"):
     if bx < 0 or bx >= WORLD_W or by < 0 or by >= WORLD_H:
         return True
     b = w[by][bx]
-    return b not in (0, 9, 16, 20, 21, 24, 25, 26, 34, 39, 42, 43, 48)
+    return b not in (0, 9, 16, 20, 21, 24, 25, 26, 34, 39, 42, 43, 48, 51, 96, 97, 98, 99, 148, 149)
 
 def find_safe_ground_y(x_int, start_y=25):
     for y in range(max(1, start_y), WORLD_H - 1):
@@ -454,6 +508,27 @@ for i in range(10):
         "timer": random.uniform(0.5, 2.0)
     })
 
+# Cave Monsters underground (always active in dark caves!)
+for i, (cmx, cmy) in enumerate(CAVE_MONSTER_SPAWNS[:14]):
+    mtype = ["zombie", "skeleton", "spider"][i % 3]
+    ENTITIES.append({
+        "id": f"cave_mob_{i}",
+        "dim": "overworld",
+        "in_cave": True,
+        "type": mtype,
+        "hostile": True,
+        "x": float(cmx) + 0.5,
+        "y": float(cmy),
+        "vx": 0.0,
+        "vy": 0.0,
+        "dir": random.choice([-1, 1]),
+        "hp": 20,
+        "max_hp": 20,
+        "hurt_cd": 0.0,
+        "attack_cd": 0.0,
+        "timer": random.uniform(0.4, 2.5)
+    })
+
 # Endermen in The End
 for i in range(6):
     ex = random.randint(122, 218)
@@ -511,10 +586,14 @@ async def world_simulation_loop():
 
         for ent in ENTITIES:
             edim = ent.get("dim", "overworld")
-            if edim == "overworld" and ent.get("hostile") and not is_night:
+            if edim == "overworld" and ent.get("hostile") and not ent.get("in_cave") and not is_night:
                 continue
             if ent["hurt_cd"] > 0:
                 ent["hurt_cd"] = max(0.0, ent["hurt_cd"] - 0.05)
+            if ent.get("sheared"):
+                ent["shear_timer"] = ent.get("shear_timer", 0) - 0.05
+                if ent["shear_timer"] <= 0:
+                    ent["sheared"] = False
             if ent.get("attack_cd", 0) > 0:
                 ent["attack_cd"] = max(0.0, ent["attack_cd"] - 0.05)
 
@@ -635,6 +714,15 @@ async def world_simulation_loop():
                 v["y"] = ny
 
         for g in GOLEMS:
+            if g.get("hurt_cd", 0) > 0:
+                g["hurt_cd"] = max(0.0, g["hurt_cd"] - 0.05)
+            if not g.get("alive", True):
+                g["respawn_timer"] = g.get("respawn_timer", 0) - 0.05
+                if g["respawn_timer"] <= 0:
+                    g["alive"] = True
+                    g["hp"] = 100
+                    g["hostile"] = False
+                continue
             if g["attack_cd"] > 0:
                 g["attack_cd"] = max(0.0, g["attack_cd"] - 0.05)
 
@@ -652,7 +740,13 @@ async def world_simulation_loop():
                     g["vx"] = 0.0
                 else:
                     g["dir"] = 1 if target_p["x"] > g["x"] else -1
-                    g["vx"] = g["dir"] * 1.2
+                    g["vx"] = g["dir"] * 1.4
+                    if min_d < 1.6 and g["attack_cd"] <= 0:
+                        g["attack_cd"] = 1.4
+                        for t_pid, tp in PLAYERS.items():
+                            if tp is target_p:
+                                await broadcast({"type": "mob_hit_player", "target_id": t_pid, "dmg": 6})
+                                break
             else:
                 g["vx"] = 0.0
 
@@ -889,14 +983,21 @@ async def ws_handler(request):
                     gid = data.get("gid")
                     dmg = int(data.get("dmg", 2))
                     for g in GOLEMS:
-                        if g["id"] == gid:
+                        if g["id"] == gid and g.get("alive", True):
+                            if g.get("hurt_cd", 0) > 0:
+                                break
                             g["hp"] -= dmg
+                            g["hurt_cd"] = 0.45
+                            g["vy"] = -4.5
                             g["hostile"] = True
                             g["target_pid"] = pid
                             if g["hp"] <= 0:
-                                await ws.send_str(json.dumps({"type": "mob_drops", "drops": [(112, 3)]}))
-                                g["hp"] = 100
+                                g["alive"] = False
+                                g["hp"] = 0
                                 g["hostile"] = False
+                                g["respawn_timer"] = 120.0
+                                await ws.send_str(json.dumps({"type": "mob_drops", "drops": [(112, random.randint(3, 5))]}))
+                                await broadcast({"type": "chat", "name": "כפר", "text": "איירון גולם הובס!"})
                             break
 
                 elif mtype == "hit_crystal":
@@ -967,6 +1068,33 @@ async def ws_handler(request):
                         "crystals": END_CRYSTALS,
                         "dragon": ENDER_DRAGON
                     }))
+
+                elif mtype == "sleep_request" and pid in PLAYERS:
+                    PLAYERS[pid]["sleeping"] = bool(data.get("sleeping", True))
+                    overworld_players = [p for p in PLAYERS.values() if p.get("dim", "overworld") == "overworld"]
+                    sleeping_players = [p for p in overworld_players if p.get("sleeping")]
+                    if WORLD_TIME >= 0.65 and overworld_players:
+                        if len(sleeping_players) >= len(overworld_players):
+                            WORLD_TIME = 0.02
+                            for p in PLAYERS.values():
+                                p["sleeping"] = False
+                            await broadcast({"type": "wake_up", "world_time": WORLD_TIME})
+                            await broadcast({"type": "chat", "name": "שינה", "text": "בוקר טוב! כל השחקנים ישנו והלילה הפך ליום!"})
+                        else:
+                            await broadcast({
+                                "type": "chat",
+                                "name": "שינה",
+                                "text": f"{PLAYERS[pid]['name']} נכנס למיטה ({len(sleeping_players)}/{len(overworld_players)} ישנים). לחצו E ליד מיטה כדי להעביר ליום!"
+                            })
+
+                elif mtype == "shear_sheep":
+                    eid = data.get("eid")
+                    for ent in ENTITIES:
+                        if ent["id"] == eid and ent["type"] == "sheep" and not ent.get("sheared", False):
+                            ent["sheared"] = True
+                            ent["shear_timer"] = 45.0
+                            await ws.send_str(json.dumps({"type": "mob_drops", "drops": [(105, random.randint(1, 3))]}))
+                            break
 
                 elif mtype == "trade_villager":
                     await ws.send_str(json.dumps({"type": "trade_success"}))
@@ -1297,12 +1425,12 @@ const WORLD_H = 130;
 const ITEMS = {
   1:  { name: "Grass Block", block: true, solid: true, hard: 0.5, tool: "shovel" },
   2:  { name: "Dirt", block: true, solid: true, hard: 0.45, tool: "shovel" },
-  3:  { name: "Stone", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1, drop: 7 },
+  3:  { name: "Stone", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1, drop: 7, cookResult: 52 },
   4:  { name: "Oak Log", block: true, solid: true, hard: 0.9, tool: "axe" },
   5:  { name: "Oak Leaves", block: true, solid: true, hard: 0.25, tool: "hoe", chanceDrop: { id: 108, chance: 0.22 } },
   6:  { name: "Oak Planks", block: true, solid: true, hard: 0.65, tool: "axe" },
-  7:  { name: "Cobblestone", block: true, solid: true, hard: 1.3, tool: "pickaxe", minTier: 1 },
-  8:  { name: "Sand", block: true, solid: true, hard: 0.45, tool: "shovel" },
+  7:  { name: "Cobblestone", block: true, solid: true, hard: 1.3, tool: "pickaxe", minTier: 1, cookResult: 3 },
+  8:  { name: "Sand", block: true, solid: true, hard: 0.45, tool: "shovel", cookResult: 15 },
   9:  { name: "Water", block: true, solid: false, liquid: true },
   10: { name: "Coal Ore", block: true, solid: true, hard: 1.6, tool: "pickaxe", minTier: 1, drop: 110 },
   11: { name: "Copper Ore", block: true, solid: true, hard: 1.8, tool: "pickaxe", minTier: 2, drop: 111 },
@@ -1343,6 +1471,88 @@ const ITEMS = {
   48: { name: "End Portal", block: true, solid: false, light: true, hard: 9999 },
   49: { name: "End Stone", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
   50: { name: "Dragon Egg", block: true, solid: true, light: true, hard: 1.0 },
+  51: { name: "Ladder", block: true, solid: false, climbable: true, hard: 0.3, tool: "axe" },
+  52: { name: "Smooth Stone", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  53: { name: "Chiseled Stone Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  54: { name: "Mossy Stone Bricks", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  55: { name: "Sandstone", block: true, solid: true, hard: 0.8, tool: "pickaxe", minTier: 1 },
+  56: { name: "Smooth Sandstone", block: true, solid: true, hard: 0.9, tool: "pickaxe", minTier: 1 },
+  57: { name: "Cut Sandstone", block: true, solid: true, hard: 0.9, tool: "pickaxe", minTier: 1 },
+  58: { name: "Granite", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  59: { name: "Polished Granite", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  60: { name: "Diorite", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  61: { name: "Polished Diorite", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  62: { name: "Andesite", block: true, solid: true, hard: 1.4, tool: "pickaxe", minTier: 1 },
+  63: { name: "Polished Andesite", block: true, solid: true, hard: 1.5, tool: "pickaxe", minTier: 1 },
+  64: { name: "Birch Log", block: true, solid: true, hard: 0.9, tool: "axe" },
+  65: { name: "Birch Planks", block: true, solid: true, hard: 0.65, tool: "axe" },
+  66: { name: "Spruce Log", block: true, solid: true, hard: 0.9, tool: "axe" },
+  67: { name: "Spruce Planks", block: true, solid: true, hard: 0.65, tool: "axe" },
+  68: { name: "Jungle Planks", block: true, solid: true, hard: 0.65, tool: "axe" },
+  69: { name: "Dark Oak Planks", block: true, solid: true, hard: 0.65, tool: "axe" },
+  70: { name: "Bookshelf", block: true, solid: true, hard: 0.8, tool: "axe" },
+
+  // Stairs (71-80)
+  71: { name: "Oak Stairs", block: true, solid: true, shape: "stair", hard: 0.65, tool: "axe" },
+  72: { name: "Birch Stairs", block: true, solid: true, shape: "stair", hard: 0.65, tool: "axe" },
+  73: { name: "Spruce Stairs", block: true, solid: true, shape: "stair", hard: 0.65, tool: "axe" },
+  74: { name: "Jungle Stairs", block: true, solid: true, shape: "stair", hard: 0.65, tool: "axe" },
+  75: { name: "Cobblestone Stairs", block: true, solid: true, shape: "stair", hard: 1.3, tool: "pickaxe", minTier: 1 },
+  76: { name: "Stone Stairs", block: true, solid: true, shape: "stair", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  77: { name: "Smooth Stone Stairs", block: true, solid: true, shape: "stair", hard: 1.5, tool: "pickaxe", minTier: 1 },
+  78: { name: "Stone Brick Stairs", block: true, solid: true, shape: "stair", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  79: { name: "Brick Stairs", block: true, solid: true, shape: "stair", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  80: { name: "Sandstone Stairs", block: true, solid: true, shape: "stair", hard: 0.9, tool: "pickaxe", minTier: 1 },
+
+  // Slabs (81-90)
+  81: { name: "Oak Slab", block: true, solid: true, shape: "slab", hard: 0.65, tool: "axe" },
+  82: { name: "Birch Slab", block: true, solid: true, shape: "slab", hard: 0.65, tool: "axe" },
+  83: { name: "Spruce Slab", block: true, solid: true, shape: "slab", hard: 0.65, tool: "axe" },
+  84: { name: "Jungle Slab", block: true, solid: true, shape: "slab", hard: 0.65, tool: "axe" },
+  85: { name: "Cobblestone Slab", block: true, solid: true, shape: "slab", hard: 1.3, tool: "pickaxe", minTier: 1 },
+  86: { name: "Stone Slab", block: true, solid: true, shape: "slab", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  87: { name: "Smooth Stone Slab", block: true, solid: true, shape: "slab", hard: 1.5, tool: "pickaxe", minTier: 1 },
+  88: { name: "Stone Brick Slab", block: true, solid: true, shape: "slab", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  89: { name: "Brick Slab", block: true, solid: true, shape: "slab", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  90: { name: "Sandstone Slab", block: true, solid: true, shape: "slab", hard: 0.9, tool: "pickaxe", minTier: 1 },
+
+  // Fences & Stone Walls (91-95) & Fence Gates (96-100: closed=96/98, open=97/99)
+  91: { name: "Oak Fence", block: true, solid: true, shape: "fence", hard: 0.7, tool: "axe" },
+  92: { name: "Birch Fence", block: true, solid: true, shape: "fence", hard: 0.7, tool: "axe" },
+  93: { name: "Spruce Fence", block: true, solid: true, shape: "fence", hard: 0.7, tool: "axe" },
+  94: { name: "Cobblestone Wall", block: true, solid: true, shape: "fence", hard: 1.3, tool: "pickaxe", minTier: 1 },
+  95: { name: "Stone Brick Wall", block: true, solid: true, shape: "fence", hard: 1.4, tool: "pickaxe", minTier: 1 },
+  96: { name: "Oak Fence Gate", block: true, solid: true, shape: "gate", hard: 0.7, tool: "axe" },
+  97: { name: "Oak Fence Gate (Open)", block: true, solid: false, shape: "gate_open", hard: 0.7, drop: 96, tool: "axe" },
+  98: { name: "Stone Gate", block: true, solid: true, shape: "gate", hard: 1.3, tool: "pickaxe", minTier: 1 },
+  99: { name: "Stone Gate (Open)", block: true, solid: false, shape: "gate_open", hard: 1.3, drop: 98, tool: "pickaxe", minTier: 1 },
+
+  // Extra Decorative & Building Blocks (141-149) -> Total 100+ blocks!
+  141: { name: "Iron Block", block: true, solid: true, hard: 2.2, tool: "pickaxe", minTier: 2 },
+  142: { name: "Diamond Block", block: true, solid: true, hard: 2.6, tool: "pickaxe", minTier: 4 },
+  143: { name: "Emerald Block", block: true, solid: true, hard: 2.6, tool: "pickaxe", minTier: 4 },
+  144: { name: "Copper Block", block: true, solid: true, hard: 2.0, tool: "pickaxe", minTier: 2 },
+  145: { name: "Coal Block", block: true, solid: true, hard: 1.6, tool: "pickaxe", minTier: 1 },
+  146: { name: "Mossy Cobblestone", block: true, solid: true, hard: 1.3, tool: "pickaxe", minTier: 1 },
+  147: { name: "Lantern", block: true, solid: false, light: true, hard: 0.4 },
+  148: { name: "Chain", block: true, solid: false, hard: 0.5 },
+  149: { name: "Cobweb", block: true, solid: false, hard: 0.4 },
+  160: { name: "Red Wool Block", block: true, solid: true, hard: 0.4 },
+  161: { name: "Blue Wool Block", block: true, solid: true, hard: 0.4 },
+  162: { name: "Green Wool Block", block: true, solid: true, hard: 0.4 },
+  163: { name: "Yellow Wool Block", block: true, solid: true, hard: 0.4 },
+  164: { name: "Black Wool Block", block: true, solid: true, hard: 0.4 },
+  165: { name: "White Concrete", block: true, solid: true, hard: 1.2, tool: "pickaxe", minTier: 1 },
+  166: { name: "Red Concrete", block: true, solid: true, hard: 1.2, tool: "pickaxe", minTier: 1 },
+  167: { name: "Blue Concrete", block: true, solid: true, hard: 1.2, tool: "pickaxe", minTier: 1 },
+  168: { name: "Yellow Concrete", block: true, solid: true, hard: 1.2, tool: "pickaxe", minTier: 1 },
+  169: { name: "Black Concrete", block: true, solid: true, hard: 1.2, tool: "pickaxe", minTier: 1 },
+  170: { name: "Terracotta", block: true, solid: true, hard: 1.1, tool: "pickaxe", minTier: 1 },
+  171: { name: "Polished Blackstone", block: true, solid: true, hard: 1.6, tool: "pickaxe", minTier: 1 },
+  172: { name: "Quartz Block", block: true, solid: true, hard: 1.0, tool: "pickaxe", minTier: 1 },
+  173: { name: "Packed Ice", block: true, solid: true, hard: 0.6, tool: "pickaxe" },
+  174: { name: "Hay Bale", block: true, solid: true, hard: 0.4, tool: "hoe" },
+  175: { name: "Glowstone", block: true, solid: true, light: true, hard: 0.4 },
 
   100: { name: "Stick", stack: 64 },
   101: { name: "Raw Beef", stack: 64, food: 3, cookResult: 130 },
@@ -1362,6 +1572,7 @@ const ITEMS = {
   121: { name: "Wheat", stack: 64 },
   122: { name: "Empty Bucket", stack: 16 },
   123: { name: "Water Bucket", stack: 1 },
+  124: { name: "Lava Bucket", stack: 1 },
   140: { name: "Emerald", stack: 64 },
   150: { name: "Flint", stack: 64 },
   151: { name: "String", stack: 64 },
@@ -1371,6 +1582,7 @@ const ITEMS = {
   155: { name: "Blaze Powder", stack: 64 },
   156: { name: "Ender Pearl", stack: 16 },
   157: { name: "Eye of Ender", stack: 64 },
+  158: { name: "Shears", toolType: "shears", stack: 1, durability: 238 },
   250: { name: "Bow", toolType: "bow", stack: 1, durability: 384 },
 
   130: { name: "Steak", stack: 64, food: 8 },
@@ -1555,6 +1767,127 @@ makeTex(48, g => { g.fillStyle="#060412"; g.fillRect(0,0,16,16); g.fillStyle="#2
 makeTex(49, g => { g.fillStyle="#dcd99c"; g.fillRect(0,0,16,16); noise(g,["#c7c383","#ece9b5"],40,2); });
 makeTex(50, g => { g.fillStyle="#120c1c"; g.fillRect(4,3,8,13); g.fillRect(5,1,6,2); g.fillStyle="#9e3dff"; g.fillRect(6,5,2,2); g.fillRect(9,9,2,2); });
 
+// Ladder (51)
+makeTex(51, g => {
+  g.fillStyle = "#8c6239";
+  g.fillRect(2, 0, 2, 16); g.fillRect(12, 0, 2, 16);
+  g.fillStyle = "#b58352";
+  [2, 6, 10, 14].forEach(y => g.fillRect(2, y, 12, 2));
+});
+// Smooth Stone (52)
+makeTex(52, g => {
+  g.fillStyle = "#9e9e9e"; g.fillRect(0,0,16,16);
+  g.strokeStyle = "#7a7a7a"; g.strokeRect(0.5,0.5,15,15);
+  g.fillStyle = "#b5b5b5"; g.fillRect(2,2,12,2);
+});
+// Chiseled Stone Bricks (53)
+makeTex(53, g => {
+  g.drawImage(TEX[45], 0, 0);
+  g.strokeStyle = "#3f3f3f"; g.strokeRect(3.5,3.5,9,9); g.strokeRect(6.5,6.5,3,3);
+});
+// Mossy Stone Bricks (54)
+makeTex(54, g => {
+  g.drawImage(TEX[45], 0, 0);
+  g.fillStyle = "#3d7a2c"; g.fillRect(2,3,4,3); g.fillRect(9,8,5,4); g.fillRect(4,12,4,3);
+});
+// Sandstone (55), Smooth Sandstone (56), Cut Sandstone (57)
+makeTex(55, g => { g.fillStyle = "#e3d69e"; g.fillRect(0,0,16,16); noise(g, ["#d1c286","#efe5b9"], 45); g.fillStyle="#c9b879"; g.fillRect(0,11,16,5); });
+makeTex(56, g => { g.fillStyle = "#ebe0b2"; g.fillRect(0,0,16,16); g.strokeStyle = "#cfc188"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(57, g => { g.drawImage(TEX[56],0,0); g.fillStyle="#bfb075"; g.fillRect(0,7,16,1); g.fillRect(7,0,1,8); g.fillRect(14,8,1,8); });
+// Granite (58, 59), Diorite (60, 61), Andesite (62, 63)
+makeTex(58, g => { g.fillStyle = "#9c6b58"; g.fillRect(0,0,16,16); noise(g, ["#7d5141","#b88470","#5c3a2e"], 55, 2); });
+makeTex(59, g => { g.fillStyle = "#a87663"; g.fillRect(0,0,16,16); g.strokeStyle = "#7a5040"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(60, g => { g.fillStyle = "#cfcfcf"; g.fillRect(0,0,16,16); noise(g, ["#9e9e9e","#ffffff","#787878"], 55, 2); });
+makeTex(61, g => { g.fillStyle = "#dedede"; g.fillRect(0,0,16,16); g.strokeStyle = "#a8a8a8"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(62, g => { g.fillStyle = "#878787"; g.fillRect(0,0,16,16); noise(g, ["#6e6e6e","#a1a1a1","#595959"], 55, 2); });
+makeTex(63, g => { g.fillStyle = "#949494"; g.fillRect(0,0,16,16); g.strokeStyle = "#6b6b6b"; g.strokeRect(0.5,0.5,15,15); });
+
+// Birch, Spruce, Jungle, Dark Oak Logs & Planks (64-69)
+makeTex(64, g => { g.fillStyle = "#e8e6df"; g.fillRect(0,0,16,16); g.fillStyle = "#2b2b2b"; g.fillRect(2,3,5,2); g.fillRect(9,7,6,2); g.fillRect(3,12,4,2); });
+makeTex(65, g => { g.fillStyle = "#d9c98f"; g.fillRect(0,0,16,16); g.fillStyle = "#b5a46b"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(66, g => { g.fillStyle = "#3b2614"; g.fillRect(0,0,16,16); g.fillStyle = "#26170b"; [3,7,11,15].forEach(x=>g.fillRect(x,0,1,16)); });
+makeTex(67, g => { g.fillStyle = "#735230"; g.fillRect(0,0,16,16); g.fillStyle = "#52381e"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(68, g => { g.fillStyle = "#a87654"; g.fillRect(0,0,16,16); g.fillStyle = "#82573a"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(69, g => { g.fillStyle = "#452d19"; g.fillRect(0,0,16,16); g.fillStyle = "#2b1b0e"; [0,4,8,12].forEach(y=>g.fillRect(0,y,16,1)); });
+makeTex(70, g => {
+  g.drawImage(TEX[6],0,0);
+  g.fillStyle="#2b1b0e"; g.fillRect(1,2,14,5); g.fillRect(1,9,14,5);
+  ["#c93232","#326bc9","#32a852","#d4a828"].forEach((c,i)=>{ g.fillStyle=c; g.fillRect(2+i*3,3,2,4); g.fillRect(3+i*3,10,2,4); });
+});
+
+// Helper to draw Stairs (71-80) & Slabs (81-90) from base texture
+function makeStairTex(id, baseTex) {
+  makeTex(id, g => {
+    g.drawImage(baseTex, 0, 0);
+    g.clearRect(8, 0, 8, 8);
+  });
+}
+function makeSlabTex(id, baseTex) {
+  makeTex(id, g => {
+    g.drawImage(baseTex, 0, 0);
+    g.clearRect(0, 0, 16, 8);
+  });
+}
+const STAIR_BASES = [[71,6],[72,65],[73,67],[74,68],[75,7],[76,3],[77,52],[78,45],[79,29],[80,55]];
+STAIR_BASES.forEach(([id, base]) => makeStairTex(id, TEX[base]));
+const SLAB_BASES = [[81,6],[82,65],[83,67],[84,68],[85,7],[86,3],[87,52],[88,45],[89,29],[90,55]];
+SLAB_BASES.forEach(([id, base]) => makeSlabTex(id, TEX[base]));
+
+// Fences (91-95) & Fence Gates (96-99)
+function makeFenceTex(id, col, darkCol) {
+  makeTex(id, g => {
+    g.fillStyle = col;
+    g.fillRect(6, 2, 4, 14);
+    g.fillRect(0, 5, 16, 3);
+    g.fillRect(0, 11, 16, 3);
+    g.fillStyle = darkCol;
+    g.fillRect(6, 2, 1, 14);
+  });
+}
+makeFenceTex(91, "#b8945f", "#8c6d41");
+makeFenceTex(92, "#d9c98f", "#b5a46b");
+makeFenceTex(93, "#735230", "#52381e");
+makeFenceTex(94, "#7a7a7a", "#555555");
+makeFenceTex(95, "#6e6e6e", "#4a4a4a");
+
+makeTex(96, g => { g.fillStyle="#8c6d41"; g.fillRect(0,3,2,13); g.fillRect(14,3,2,13); g.fillStyle="#b8945f"; g.fillRect(2,5,12,8); g.fillStyle="#6b5029"; g.fillRect(7,5,2,8); });
+makeTex(97, g => { g.fillStyle="#8c6d41"; g.fillRect(0,3,2,13); g.fillRect(14,3,2,13); g.fillStyle="#b8945f"; g.fillRect(0,5,3,8); g.fillRect(13,5,3,8); });
+makeTex(98, g => { g.fillStyle="#555"; g.fillRect(0,3,2,13); g.fillRect(14,3,2,13); g.fillStyle="#888"; g.fillRect(2,5,12,8); g.fillStyle="#444"; g.fillRect(7,5,2,8); });
+makeTex(99, g => { g.fillStyle="#555"; g.fillRect(0,3,2,13); g.fillRect(14,3,2,13); g.fillStyle="#888"; g.fillRect(0,5,3,8); g.fillRect(13,5,3,8); });
+
+// Extra Building & Decorative Blocks (141-149, 160-175)
+makeTex(141, g => { g.fillStyle="#e6e6e6"; g.fillRect(0,0,16,16); g.strokeStyle="#b8b8b8"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(142, g => { g.fillStyle="#5ef2eb"; g.fillRect(0,0,16,16); g.strokeStyle="#2bb8b1"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(143, g => { g.fillStyle="#3be37a"; g.fillRect(0,0,16,16); g.strokeStyle="#1ea350"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(144, g => { g.fillStyle="#d66936"; g.fillRect(0,0,16,16); g.strokeStyle="#9c4821"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(145, g => { g.fillStyle="#1f1f1f"; g.fillRect(0,0,16,16); noise(g,["#121212","#333333"],40,2); });
+makeTex(146, g => { g.drawImage(TEX[7],0,0); g.fillStyle="#3d7a2c"; g.fillRect(2,2,4,4); g.fillRect(9,7,5,4); g.fillRect(3,12,5,3); });
+makeTex(147, g => { g.fillStyle="#333"; g.fillRect(7,0,2,4); g.fillRect(5,4,6,2); g.fillRect(5,13,6,2); g.fillStyle="#ffbb33"; g.fillRect(5,6,6,7); g.fillStyle="#fff3a1"; g.fillRect(6,7,4,5); });
+makeTex(148, g => { g.fillStyle="#454a4f"; g.fillRect(7,0,2,16); g.fillStyle="#737a82"; g.fillRect(6,2,4,3); g.fillRect(6,8,4,3); g.fillRect(6,13,4,3); });
+makeTex(149, g => { g.strokeStyle="rgba(245,245,245,0.85)"; g.beginPath(); g.moveTo(0,0); g.lineTo(16,16); g.moveTo(16,0); g.lineTo(0,16); g.moveTo(8,0); g.lineTo(8,16); g.moveTo(0,8); g.lineTo(16,8); g.stroke(); });
+
+const WOOL_COLORS = [[160,"#c92a2a"],[161,"#2b5bc9"],[162,"#358f2b"],[163,"#e6c629"],[164,"#222226"]];
+WOOL_COLORS.forEach(([id, col]) => makeTex(id, g => { g.fillStyle=col; g.fillRect(0,0,16,16); noise(g,["rgba(255,255,255,0.12)","rgba(0,0,0,0.12)"],30,2); }));
+const CONC_COLORS = [[165,"#f0f2f5"],[166,"#a82424"],[167,"#233f8f"],[168,"#d9b126"],[169,"#16161a"]];
+CONC_COLORS.forEach(([id, col]) => makeTex(id, g => { g.fillStyle=col; g.fillRect(0,0,16,16); }));
+makeTex(170, g => { g.fillStyle="#9c5d44"; g.fillRect(0,0,16,16); });
+makeTex(171, g => { g.fillStyle="#2a2630"; g.fillRect(0,0,16,16); g.strokeStyle="#17141c"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(172, g => { g.fillStyle="#ebe6dc"; g.fillRect(0,0,16,16); g.strokeStyle="#cfc8ba"; g.strokeRect(0.5,0.5,15,15); });
+makeTex(173, g => { g.fillStyle="#8cb8ff"; g.fillRect(0,0,16,16); g.fillStyle="#b8d5ff"; g.fillRect(2,2,5,2); g.fillRect(9,10,5,2); });
+makeTex(174, g => { g.fillStyle="#d4b038"; g.fillRect(0,0,16,16); g.fillStyle="#b82929"; g.fillRect(0,5,16,2); g.fillRect(0,11,16,2); });
+makeTex(175, g => { g.fillStyle="#b88428"; g.fillRect(0,0,16,16); noise(g,["#ffdd55","#fff2a6","#8f6218"],55,2); });
+
+// Lava Bucket (124) & Shears (158)
+makeTex(124, g => { g.drawImage(TEX[122],0,0); g.fillStyle="#ff5500"; g.fillRect(4,5,8,3); g.fillStyle="#ffbb22"; g.fillRect(5,5,5,2); });
+makeTex(158, g => {
+  g.fillStyle = "#d8d8d8";
+  g.fillRect(4, 2, 3, 7); g.fillRect(9, 2, 3, 7);
+  g.fillStyle = "#b8322c";
+  g.fillRect(3, 9, 4, 5); g.fillRect(9, 9, 4, 5);
+  g.clearRect(4, 10, 2, 3); g.clearRect(10, 10, 2, 3);
+});
+
+
 // Flint (black triangle from gravel)
 makeTex(150, g => { g.fillStyle="#1c1c1e"; for(let y=0;y<10;y++){ const w=Math.max(2,y+1); g.fillRect(8-Math.floor(w/2), 3+y, w, 1); } g.fillStyle="#45454d"; g.fillRect(7,5,2,4); });
 // String
@@ -1664,7 +1997,64 @@ const RECIPES = [
   { out: 250, count: 1, cat: "tools", req: { 151: 3, 100: 3 }, size: 3, desc: "קשת / Bow (3 חוטים + 3 מקלות)" },
   { out: 152, count: 4, cat: "tools", req: { 150: 1, 100: 1, 107: 1 }, size: 2, desc: "4x חצים (1 צור + 1 מקל + 1 נוצה)" },
   { out: 155, count: 2, cat: "blocks", req: { 154: 1 }, size: 2, desc: "2x אבקת בלייז (1 מקל בלייז)" },
-  { out: 157, count: 1, cat: "tools", req: { 155: 1, 156: 1 }, size: 2, desc: "עין אנדר / Eye of Ender (1 אבקת בלייז + 1 פנינת אנדר)" }
+  { out: 157, count: 1, cat: "tools", req: { 155: 1, 156: 1 }, size: 2, desc: "עין אנדר / Eye of Ender (1 אבקת בלייז + 1 פנינת אנדר)" },
+  { out: 158, count: 1, cat: "tools", req: { 112: 2 }, size: 2, desc: "מספריים / Shears (2 מטליות ברזל)" },
+  { out: 51, count: 3, cat: "blocks", req: { 100: 7 }, size: 3, desc: "3x סולמות / Ladder (7 מקלות)" },
+  { out: 34, count: 1, cat: "blocks", req: { 105: 3, 6: 3 }, size: 3, desc: "מיטה / Bed (3 צמר לבן + 3 לוחות עץ)" },
+  { out: 147, count: 1, cat: "blocks", req: { 16: 1, 112: 1 }, size: 2, desc: "פנס / Lantern (1 לפיד + 1 ברזל)" },
+  { out: 148, count: 2, cat: "blocks", req: { 112: 2 }, size: 2, desc: "2x שרשראות / Chain (2 ברזל)" },
+  { out: 70, count: 1, cat: "blocks", req: { 6: 6 }, size: 3, desc: "ספרייה / Bookshelf (6 לוחות עץ)" },
+
+  // Stone & Wood Variants
+  { out: 45, count: 4, cat: "blocks", req: { 3: 4 }, size: 2, desc: "4x לבני אבן / Stone Bricks (4 אבן חלקה מתנור)" },
+  { out: 53, count: 2, cat: "blocks", req: { 88: 2 }, size: 2, desc: "2x לבני אבן מגולפות (2 חצאי לבני אבן)" },
+  { out: 54, count: 1, cat: "blocks", req: { 45: 1, 21: 1 }, size: 2, desc: "לבני אבן מעופשות (לבני אבן + עשב)" },
+  { out: 55, count: 1, cat: "blocks", req: { 8: 4 }, size: 2, desc: "אבן חול / Sandstone (4 חול)" },
+  { out: 57, count: 4, cat: "blocks", req: { 55: 4 }, size: 2, desc: "4x אבן חול חתוכה (4 אבן חול)" },
+  { out: 65, count: 4, cat: "blocks", req: { 64: 1 }, size: 2, desc: "4x לוחות ליבנה / Birch Planks" },
+  { out: 67, count: 4, cat: "blocks", req: { 66: 1 }, size: 2, desc: "4x לוחות אשוח / Spruce Planks" },
+  { out: 68, count: 4, cat: "blocks", req: { 32: 1 }, size: 2, desc: "4x לוחות ג'ונגל / Jungle Planks" },
+
+  // Stairs (71-80)
+  { out: 71, count: 4, cat: "blocks", req: { 6: 6 }, size: 3, desc: "4x מדרגות עץ אלון (6 לוחות עץ)" },
+  { out: 72, count: 4, cat: "blocks", req: { 65: 6 }, size: 3, desc: "4x מדרגות ליבנה (6 לוחות ליבנה)" },
+  { out: 73, count: 4, cat: "blocks", req: { 67: 6 }, size: 3, desc: "4x מדרגות אשוח (6 לוחות אשוח)" },
+  { out: 74, count: 4, cat: "blocks", req: { 68: 6 }, size: 3, desc: "4x מדרגות ג'ונגל (6 לוחות ג'ונגל)" },
+  { out: 75, count: 4, cat: "blocks", req: { 7: 6 }, size: 3, desc: "4x מדרגות אבן משתלבת (6 Cobblestone)" },
+  { out: 76, count: 4, cat: "blocks", req: { 3: 6 }, size: 3, desc: "4x מדרגות אבן (6 Stone)" },
+  { out: 77, count: 4, cat: "blocks", req: { 52: 6 }, size: 3, desc: "4x מדרגות אבן חלקה (6 Smooth Stone)" },
+  { out: 78, count: 4, cat: "blocks", req: { 45: 6 }, size: 3, desc: "4x מדרגות לבני אבן (6 Stone Bricks)" },
+  { out: 79, count: 4, cat: "blocks", req: { 29: 6 }, size: 3, desc: "4x מדרגות לבנים אדומות (6 Bricks)" },
+  { out: 80, count: 4, cat: "blocks", req: { 55: 6 }, size: 3, desc: "4x מדרגות אבן חול (6 Sandstone)" },
+
+  // Slabs (81-90)
+  { out: 81, count: 6, cat: "blocks", req: { 6: 3 }, size: 3, desc: "6x חצאי בלוק עץ אלון (3 לוחות עץ)" },
+  { out: 82, count: 6, cat: "blocks", req: { 65: 3 }, size: 3, desc: "6x חצאי בלוק ליבנה (3 לוחות ליבנה)" },
+  { out: 83, count: 6, cat: "blocks", req: { 67: 3 }, size: 3, desc: "6x חצאי בלוק אשוח (3 לוחות אשוח)" },
+  { out: 84, count: 6, cat: "blocks", req: { 68: 3 }, size: 3, desc: "6x חצאי בלוק ג'ונגל (3 לוחות ג'ונגל)" },
+  { out: 85, count: 6, cat: "blocks", req: { 7: 3 }, size: 3, desc: "6x חצאי בלוק אבן משתלבת (3 Cobblestone)" },
+  { out: 86, count: 6, cat: "blocks", req: { 3: 3 }, size: 3, desc: "6x חצאי בלוק אבן (3 Stone)" },
+  { out: 87, count: 6, cat: "blocks", req: { 52: 3 }, size: 3, desc: "6x חצאי בלוק אבן חלקה (3 Smooth Stone)" },
+  { out: 88, count: 6, cat: "blocks", req: { 45: 3 }, size: 3, desc: "6x חצאי בלוק לבני אבן (3 Stone Bricks)" },
+  { out: 89, count: 6, cat: "blocks", req: { 29: 3 }, size: 3, desc: "6x חצאי בלוק לבנים אדומות (3 Bricks)" },
+  { out: 90, count: 6, cat: "blocks", req: { 55: 3 }, size: 3, desc: "6x חצאי בלוק אבן חול (3 Sandstone)" },
+
+  // Fences & Fence Gates (91-98)
+  { out: 91, count: 3, cat: "blocks", req: { 6: 4, 100: 2 }, size: 3, desc: "3x גדר עץ אלון (4 לוחות + 2 מקלות)" },
+  { out: 92, count: 3, cat: "blocks", req: { 65: 4, 100: 2 }, size: 3, desc: "3x גדר ליבנה (4 לוחות ליבנה + 2 מקלות)" },
+  { out: 93, count: 3, cat: "blocks", req: { 67: 4, 100: 2 }, size: 3, desc: "3x גדר אשוח (4 לוחות אשוח + 2 מקלות)" },
+  { out: 94, count: 6, cat: "blocks", req: { 7: 6 }, size: 3, desc: "6x גדר אבן משתלבת (6 Cobblestone)" },
+  { out: 95, count: 6, cat: "blocks", req: { 45: 6 }, size: 3, desc: "6x גדר לבני אבן (6 Stone Bricks)" },
+  { out: 96, count: 1, cat: "blocks", req: { 6: 2, 100: 4 }, size: 3, desc: "שער גדר מעץ / Fence Gate (2 לוחות + 4 מקלות)" },
+  { out: 98, count: 1, cat: "blocks", req: { 7: 2, 100: 4 }, size: 3, desc: "שער גדר מאבן / Stone Gate (2 אבן + 4 מקלות)" },
+
+  // Mineral & Wool Blocks
+  { out: 141, count: 1, cat: "blocks", req: { 112: 9 }, size: 3, desc: "בלוק ברזל (9 מטליות ברזל)" },
+  { out: 142, count: 1, cat: "blocks", req: { 113: 9 }, size: 3, desc: "בלוק יהלום (9 יהלומים)" },
+  { out: 143, count: 1, cat: "blocks", req: { 140: 9 }, size: 3, desc: "בלוק אמרלד (9 אמרלדים)" },
+  { out: 144, count: 1, cat: "blocks", req: { 111: 9 }, size: 3, desc: "בלוק נחושת (9 נחושת)" },
+  { out: 145, count: 1, cat: "blocks", req: { 110: 9 }, size: 3, desc: "בלוק פחם (9 פחם)" },
+  { out: 174, count: 1, cat: "blocks", req: { 121: 9 }, size: 3, desc: "חבילת חציר / Hay Bale (9 חיטים)" }
 ];
 
 let ws = null;
@@ -1830,6 +2220,9 @@ function tryAuthAndJoin() {
         chestSlots = msg.slots || new Array(27).fill(null);
         renderChestUI();
       }
+    } else if (msg.type === "wake_up") {
+      worldTime = msg.world_time ?? 0.02;
+      me.sleeping = false;
     } else if (msg.type === "trade_success") {
       giveItem(140, 1);
       addChat("כפרי", "העסקה בוצעה בהצלחה! קיבלת אמרלד.");
@@ -2396,7 +2789,28 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  if (e.code === "KeyE" && !invOpen) {
+  if (e.code === "KeyE" && !invOpen && !chestOpen) {
+    // Check if near a Bed (34) to sleep when it is night!
+    const px = Math.floor(me.x), py = Math.floor(me.y - 0.5);
+    let nearBed = false;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (world[py + dy]?.[px + dx] === 34) { nearBed = true; break; }
+      }
+    }
+    if (nearBed) {
+      e.preventDefault();
+      if (worldTime >= 0.65) {
+        me.sleeping = !me.sleeping;
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "sleep_request", sleeping: me.sleeping }));
+        }
+      } else {
+        addChat("מיטה", "אפשר לישון רק בלילה!");
+      }
+      return;
+    }
+
     // Check if near a villager to open trade overlay directly via 'E' key
     for (const v of villagers) {
       if (Math.hypot(v.x - me.x, v.y - me.y) < 2.5) {
@@ -2577,6 +2991,20 @@ function tryRightClickAction() {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "open_chest", x: bx, y: by }));
     return;
   }
+  // Shears (158) on Sheep
+  if (cur && cur.id === 158) {
+    const { wx, wy } = getTargetBlock();
+    for (const ent of entities) {
+      if (ent.type === "sheep" && !ent.sheared && Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.3 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
+        ent.sheared = true;
+        damageSelectedItem();
+        me.swing = 1.0;
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "shear_sheep", eid: ent.id }));
+        return;
+      }
+    }
+  }
+
   if (targetBlock === 18) {
     if (curInfo?.cookResult) {
       const cookedId = curInfo.cookResult;
@@ -2584,16 +3012,24 @@ function tryRightClickAction() {
       if (cur.count <= 0) inv[selectedSlot] = null;
       giveItem(cookedId, 1);
       me.swing = 1.0;
-      addChat("תנור", "אוכל בושל בהצלחה בתנור!");
+      addChat("תנור", `החפץ הותך/בושל בהצלחה בתנור ל-${ITEMS[cookedId]?.name}!`);
       return;
     } else {
-      addChat("תנור", "ניתן לבשל אך ורק אוכל גולמי (כמו בשר נא) בתוך התנור!");
+      addChat("תנור", "החזק אוכל נא, חול, אבן משתלבת או אבן רגילה ולחץ ימני על התנור!");
       return;
     }
   }
 
   if (targetBlock === 19 || targetBlock === 20) {
     const newVal = targetBlock === 19 ? 20 : 19;
+    world[by][bx] = newVal;
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: newVal }));
+    return;
+  }
+
+  // Fence Gates toggle open/close (96<->97, 98<->99)
+  if (targetBlock === 96 || targetBlock === 97 || targetBlock === 98 || targetBlock === 99) {
+    const newVal = (targetBlock === 96) ? 97 : (targetBlock === 97) ? 96 : (targetBlock === 98) ? 99 : 98;
     world[by][bx] = newVal;
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: newVal }));
     return;
@@ -2679,18 +3115,53 @@ function tryRightClickAction() {
     }
   }
 
-  if (cur && cur.id === 122 && targetBlock === 9) {
-    inv[selectedSlot] = { id: 123, count: 1 };
+  if (cur && cur.id === 122 && (targetBlock === 9 || targetBlock === 42)) {
+    inv[selectedSlot] = { id: targetBlock === 9 ? 123 : 124, count: 1 };
     world[by][bx] = 0;
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 0 }));
     renderHotbar();
     saveGameState();
     return;
   }
-  if (cur && cur.id === 123 && (targetBlock === 0 || targetBlock === 21)) {
+  if (cur && cur.id === 123 && (targetBlock === 0 || targetBlock === 21 || targetBlock === 42)) {
     inv[selectedSlot] = { id: 122, count: 1 };
-    world[by][bx] = 9;
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 9 }));
+    // Pouring water onto or next to Lava turns Lava into Obsidian (38)!
+    let turnedObsidian = false;
+    if (targetBlock === 42) {
+      world[by][bx] = 38;
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 38 }));
+      turnedObsidian = true;
+    } else {
+      world[by][bx] = 9;
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 9 }));
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        if (world[by + dy]?.[bx + dx] === 42) {
+          world[by + dy][bx + dx] = 38;
+          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx + dx, y: by + dy, val: 38 }));
+          turnedObsidian = true;
+        }
+      }
+    }
+    if (turnedObsidian) addChat("אובסידיאן", "מים פגעו בלבה ונוצר אובסידיאן! בנה מסגרת והדלק עם מצית.");
+    renderHotbar();
+    saveGameState();
+    return;
+  }
+  if (cur && cur.id === 124 && (targetBlock === 0 || targetBlock === 21 || targetBlock === 9)) {
+    inv[selectedSlot] = { id: 122, count: 1 };
+    if (targetBlock === 9) {
+      world[by][bx] = 38;
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 38 }));
+    } else {
+      world[by][bx] = 42;
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 42 }));
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        if (world[by + dy]?.[bx + dx] === 9) {
+          world[by][bx] = 38;
+          if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "block", x: bx, y: by, val: 38 }));
+        }
+      }
+    }
     renderHotbar();
     saveGameState();
     return;
@@ -2845,23 +3316,44 @@ function update(dt) {
   if (move !== 0) me.dir = move;
 
   const feetBlock = world[Math.floor(me.y - 0.2)]?.[Math.floor(me.x)] || 0;
+  const bodyBlock = world[Math.floor(me.y - 1.0)]?.[Math.floor(me.x)] || 0;
   const inWater = feetBlock === 9;
+  const onLadder = feetBlock === 51 || bodyBlock === 51;
+  const inCobweb = feetBlock === 149 || bodyBlock === 149;
+
+  if (inCobweb) {
+    me.vx *= 0.35;
+  }
 
   if (!invOpen && (keys["KeyW"] || keys["ArrowUp"] || keys["Space"])) {
-    if (inWater) {
+    if (onLadder) {
+      me.vy = -5.2;
+      me.fallStartY = me.y;
+    } else if (inWater) {
       me.vy = -4.5;
       me.fallStartY = me.y;
     } else if (me.onGround) {
       me.vy = -10.8;
       me.onGround = false;
     }
+  } else if (onLadder && !invOpen && (keys["KeyS"] || keys["ArrowDown"])) {
+    me.vy = 4.5;
+    me.fallStartY = me.y;
   }
 
-  me.vy += (inWater ? 12 : 28) * dt;
+  if (onLadder) {
+    if (!(keys["KeyW"] || keys["ArrowUp"] || keys["Space"] || keys["KeyS"] || keys["ArrowDown"])) {
+      me.vy = 0;
+    }
+    me.fallStartY = me.y;
+  } else {
+    me.vy += (inWater ? 12 : (inCobweb ? 5 : 28)) * dt;
+  }
   if (inWater && me.vy > 3.5) me.vy = 3.5;
+  if (inCobweb && me.vy > 1.8) me.vy = 1.8;
   if (me.vy > 24) me.vy = 24;
 
-  if (inWater) {
+  if (inWater || onLadder || inCobweb) {
     me.fallStartY = me.y;
   } else if (!me.onGround && me.vy > 0 && me.fallStartY === null) {
     me.fallStartY = me.y;
@@ -2961,11 +3453,23 @@ function resolveCollisionX() {
   const bot = Math.floor(me.y - 0.05);
   if (me.vx > 0) {
     const right = Math.floor(me.x + hw);
+    const botId = world[bot]?.[right] || 0;
+    const isStepBlock = (botId >= 71 && botId <= 90);
+    if (isStepBlock && me.onGround && !isSolid(right, bot - 1) && !isSolid(right, top - 1)) {
+      me.y = bot;
+      return;
+    }
     for (let y = top; y <= bot; y++) {
       if (isSolid(right, y)) { me.x = right - hw; me.vx = 0; break; }
     }
   } else if (me.vx < 0) {
     const left = Math.floor(me.x - hw);
+    const botId = world[bot]?.[left] || 0;
+    const isStepBlock = (botId >= 71 && botId <= 90);
+    if (isStepBlock && me.onGround && !isSolid(left, bot - 1) && !isSolid(left, top - 1)) {
+      me.y = bot;
+      return;
+    }
     for (let y = top; y <= bot; y++) {
       if (isSolid(left, y)) { me.x = left + 1 + hw; me.vx = 0; break; }
     }
@@ -3073,7 +3577,8 @@ function drawAnimal(ent) {
   ctx.scale(ent.dir || 1, 1);
 
   if (ent.type === "sheep") {
-    ctx.fillStyle = "#f2f2f2"; ctx.fillRect(-16, -24, 32, 16);
+    ctx.fillStyle = ent.sheared ? "#d9b39c" : "#f2f2f2";
+    ctx.fillRect(-16, -24, 32, ent.sheared ? 12 : 16);
     ctx.fillStyle = "#d9b39c"; ctx.fillRect(12, -26, 10, 10);
     ctx.fillStyle = "#555"; ctx.fillRect(-12, -8, 5, 8); ctx.fillRect(8, -8, 5, 8);
   } else if (ent.type === "cow") {
@@ -3392,6 +3897,7 @@ function render() {
 
   // Render Iron Golems (Normal Minecraft Iron Golem proportions, brow, nose, red eyes, shading, vines)
   if (currentDim === "overworld") golems.forEach(g => {
+    if (g.alive === false) return;
     const gx = g.x * TILE;
     const gy = g.y * TILE;
     const moving = Math.abs(g.vx || 0) > 0.05;
