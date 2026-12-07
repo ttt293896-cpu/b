@@ -726,48 +726,29 @@ async def world_simulation_loop():
             if g["attack_cd"] > 0:
                 g["attack_cd"] = max(0.0, g["attack_cd"] - 0.05)
 
-            # Iron Golem targets nearest hostile monster (or player if hostile to players)
-            target_mob = None
-            min_md = 999
-            for ent in ENTITIES:
-                if ent.get("dim", "overworld") == "overworld" and ent.get("hostile"):
-                    dist = math.hypot(ent["x"] - g["x"], ent["y"] - g["y"])
-                    if dist < min_md:
-                        min_md = dist
-                        target_mob = ent
+            target_p = None
+            min_d = 999
+            for pid, p in PLAYERS.items():
+                dist = math.hypot(p["x"] - g["x"], p["y"] - g["y"])
+                if dist < min_d:
+                    min_d = dist
+                    target_p = p
 
-            if target_mob and min_md < 14.0:
-                g["dir"] = 1 if target_mob["x"] > g["x"] else -1
-                g["vx"] = g["dir"] * 1.6
-                if min_md < 2.0 and g["attack_cd"] <= 0:
-                    g["attack_cd"] = 1.2
-                    target_mob["hp"] -= 40  # Instant kill most monsters
-                    target_mob["hurt_cd"] = 0.5
-                    target_mob["vy"] = -12.5  # Knock up high in the air!
-            else:
-                target_p = None
-                min_d = 999
-                for pid, p in PLAYERS.items():
-                    dist = math.hypot(p["x"] - g["x"], p["y"] - g["y"])
-                    if dist < min_d:
-                        min_d = dist
-                        target_p = p
-
-                if target_p and g.get("hostile", False) and min_d < 12.0:
-                    is_on_3_pillar = (g["y"] - target_p["y"] >= 2.8) and (abs(target_p["x"] - g["x"]) < 1.2)
-                    if is_on_3_pillar:
-                        g["vx"] = 0.0
-                    else:
-                        g["dir"] = 1 if target_p["x"] > g["x"] else -1
-                        g["vx"] = g["dir"] * 1.4
-                        if min_d < 1.6 and g["attack_cd"] <= 0:
-                            g["attack_cd"] = 1.4
-                            for t_pid, tp in PLAYERS.items():
-                                if tp is target_p:
-                                    await broadcast({"type": "mob_hit_player", "target_id": t_pid, "dmg": 6})
-                                    break
-                else:
+            if target_p and g.get("hostile", False) and min_d < 12.0:
+                is_on_3_pillar = (g["y"] - target_p["y"] >= 2.8) and (abs(target_p["x"] - g["x"]) < 1.2)
+                if is_on_3_pillar:
                     g["vx"] = 0.0
+                else:
+                    g["dir"] = 1 if target_p["x"] > g["x"] else -1
+                    g["vx"] = g["dir"] * 1.4
+                    if min_d < 1.6 and g["attack_cd"] <= 0:
+                        g["attack_cd"] = 1.4
+                        for t_pid, tp in PLAYERS.items():
+                            if tp is target_p:
+                                await broadcast({"type": "mob_hit_player", "target_id": t_pid, "dmg": 6})
+                                break
+            else:
+                g["vx"] = 0.0
 
             g["vy"] = min(16.0, g["vy"] + 2.0)
             nx_g = g["x"] + g["vx"] * 0.05
@@ -2809,27 +2790,24 @@ window.addEventListener("keydown", e => {
   }
 
   if (e.code === "KeyE" && !invOpen && !chestOpen) {
-    // Check if near a Bed (34)
+    // Check if near a Bed (34) to sleep when it is night!
     const px = Math.floor(me.x), py = Math.floor(me.y - 0.5);
     let nearBed = false;
-    let bedX = px, bedY = py;
     for (let dy = -2; dy <= 2; dy++) {
       for (let dx = -2; dx <= 2; dx++) {
-        if (world[py + dy]?.[px + dx] === 34) {
-          nearBed = true;
-          bedX = px + dx;
-          bedY = py + dy;
-          break;
-        }
+        if (world[py + dy]?.[px + dx] === 34) { nearBed = true; break; }
       }
     }
     if (nearBed) {
       e.preventDefault();
-      me.spawnX = float(bedX) + 0.5 if false else (bedX + 0.5);
-      me.spawnY = float(bedY) if false else (bedY);
-      me.x = me.spawnX;
-      me.y = me.spawnY;
-      addChat("מיטה", "נקודת הספאון שלך עודכנה ליד המיטה!");
+      if (worldTime >= 0.65) {
+        me.sleeping = !me.sleeping;
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "sleep_request", sleeping: me.sleeping }));
+        }
+      } else {
+        addChat("מיטה", "אפשר לישון רק בלילה!");
+      }
       return;
     }
 
@@ -2909,27 +2887,7 @@ canvas.addEventListener("contextmenu", e => e.preventDefault());
 function isSolid(bx, by) {
   if (bx < 0 || bx >= WORLD_W || by < 0 || by >= WORLD_H) return true;
   const id = world[by]?.[bx] || 0;
-  // Allow walking through trees (logs and leaves)
-  if ([4, 5, 32, 33, 64, 65, 66, 67, 68, 69].includes(id)) return false;
   return ITEMS[id]?.solid || false;
-}
-
-function hasLineOfSight(x1, y1, x2, y2) {
-  const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) * 2;
-  if (steps === 0) return true;
-  for (let i = 1; i < steps; i++) {
-    const t = i / steps;
-    const cx = Math.floor(x1 + (x2 - x1) * t);
-    const cy = Math.floor(y1 + (y2 - y1) * t);
-    if (isSolid(cx, cy)) {
-      // Allow tree blocks or non-solid
-      const id = world[cy]?.[cx] || 0;
-      if (![4, 5, 32, 33, 64, 65, 66, 67, 68, 69].includes(id)) {
-        return false;
-      }
-    }
-  }
-  return true;
 }
 
 function getTargetBlock() {
@@ -2940,8 +2898,7 @@ function getTargetBlock() {
   const bx = Math.floor(wx);
   const by = Math.floor(wy);
   const dist = Math.hypot(bx + 0.5 - me.x, by + 0.5 - (me.y - 0.9));
-  const los = hasLineOfSight(me.x, me.y - 1.0, bx + 0.5, by + 0.5);
-  return { bx, by, wx, wy, inRange: dist <= 5.5 && los };
+  return { bx, by, wx, wy, inRange: dist <= 5.5 };
 }
 
 function tryAttackTarget() {
@@ -2951,7 +2908,7 @@ function tryAttackTarget() {
   const dmg = held?.dmg || 2;
 
   for (const g of golems) {
-    if (Math.hypot(g.x - wx, (g.y - 1.0) - wy) < 1.6 && Math.hypot(g.x - me.x, g.y - me.y) < 4.5 && hasLineOfSight(me.x, me.y - 1.0, g.x, g.y - 1.0)) {
+    if (Math.hypot(g.x - wx, (g.y - 1.0) - wy) < 1.6 && Math.hypot(g.x - me.x, g.y - me.y) < 4.5) {
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_golem", gid: g.id, dmg }));
       damageSelectedItem();
       return;
@@ -2962,7 +2919,7 @@ function tryAttackTarget() {
     if ((ent.dim || "overworld") !== currentDim) continue;
     if (currentDim === "overworld" && ent.hostile && worldTime < 0.65) continue;
     if (ent.hurt_cd > 0) continue;
-    if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5 && hasLineOfSight(me.x, me.y - 1.0, ent.x, ent.y - 0.5)) {
+    if (Math.hypot(ent.x - wx, (ent.y - 0.5) - wy) < 1.15 && Math.hypot(ent.x - me.x, ent.y - me.y) < 4.5) {
       ent.hurt_cd = 0.45;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "hit_entity", eid: ent.id, dmg }));
       damageSelectedItem();
@@ -3097,20 +3054,6 @@ function tryRightClickAction() {
     const len = Math.max(0.1, Math.hypot(dx, dy));
     projectiles.push({ type: "arrow", x: me.x, y: me.y - 1.2, vx: (dx / len) * 24, vy: (dy / len) * 24 - 2.0, life: 4.0 });
     me.swing = 1.0;
-    return;
-  }
-
-  // Ender Pearl (156): Teleport instantly to where the mouse clicks!
-  if (cur && cur.id === 156) {
-    const { wx, wy } = getTargetBlock();
-    me.x = wx;
-    me.y = wy;
-    me.vx = 0; me.vy = 0;
-    cur.count--;
-    if (cur.count <= 0) inv[selectedSlot] = null;
-    renderHotbar();
-    saveGameState();
-    addChat("אנדר פרל", "השתגרת למיקום שהעכבר הסתכל עליו!");
     return;
   }
 
